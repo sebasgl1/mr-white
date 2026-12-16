@@ -33,6 +33,9 @@ sealed class Screen {
     data class WhiteGuess(val index: Int) : Screen()
     data class GuessFailed(val index: Int, val guess: String) : Screen()
     data class Result(val winner: Winner, val gained: Map<String, Int>) : Screen()
+    // Modo alcalde
+    data object Ask : Screen()
+    data object Hunt : Screen()
 }
 
 val MODOS = listOf("Todo", "General", "Colombiano")
@@ -51,6 +54,8 @@ class Game(context: Context) {
     var modo by mutableStateOf(prefs.getString("modo", "Todo") ?: "Todo")
     var picante by mutableStateOf(prefs.getBoolean("picante", false))
     var bigText by mutableStateOf(prefs.getBoolean("bigText", false))
+    var tipo by mutableStateOf(enumPref("tipo", GameType.CLASICO))
+    var ayuda by mutableStateOf(enumPref("ayuda", WhiteHelp.NADA))
 
     // Partida en curso
     val players = mutableStateListOf<Player>()
@@ -65,6 +70,11 @@ class Game(context: Context) {
     var timerEnd by mutableStateOf(0L)
     /** Par de la ronda mientras se reparte; null cuando la ronda ya quedó contada (ver commitRound). */
     private var pairId: String? = null
+    /** Modo y ayuda de la partida en curso (la configuración puede cambiar después). */
+    var roundType by mutableStateOf(GameType.CLASICO)
+    var roundHelp by mutableStateOf(WhiteHelp.NADA)
+    /** Lista de opciones que ve Mr. White con la ayuda "Opciones"; vacía si no aplica. */
+    var whiteOptions by mutableStateOf(listOf<String>())
 
     init {
         loadScores()
@@ -79,6 +89,8 @@ class Game(context: Context) {
     /** Mensaje de error de la configuración, o null si se puede jugar. */
     fun setupError(): String? = when {
         names.size < 3 -> "Se necesitan mínimo 3 jugadores"
+        tipo == GameType.ALCALDE && names.size < 4 -> "El modo Alcalde necesita mínimo 4 jugadores"
+        tipo == GameType.ALCALDE -> if (poolFor().isEmpty()) "No hay palabras para este modo" else null
         impostors < 1 -> "Debe haber al menos un Undercover o un Mr. White"
         civilians < 2 || civilians <= impostors -> "Hay demasiados impostores para ${names.size} jugadores"
         poolFor().isEmpty() -> "No hay palabras para este modo"
@@ -122,6 +134,7 @@ class Game(context: Context) {
             .putString("players", names.joinToString("\n"))
             .putInt("uc", undercover).putInt("mw", white)
             .putString("modo", modo).putBoolean("picante", picante).putBoolean("bigText", bigText)
+            .putString("tipo", tipo.name).putString("ayuda", ayuda.name)
             .apply()
     }
 
@@ -150,33 +163,82 @@ class Game(context: Context) {
         pairId = pair.id
         prefs.edit().putString("lastPair", pair.id).apply()
 
+        roundType = tipo
+        roundHelp = ayuda
+        val mayor = roundType == GameType.ALCALDE
+
         // Al azar cuál palabra es la de los civiles, para que no siempre sea la misma
         if (rng.nextBoolean()) { civilWord = pair.a; undercoverWord = pair.b } else { civilWord = pair.b; undercoverWord = pair.a }
+        if (mayor) undercoverWord = ""
         category = pair.categoria
 
         val list = names.toList()
-        val roles = Rules.assignRoles(list, undercover, white, loadHistory(), rng)
+        val roles = if (mayor) {
+            Rules.mayorRoles(list.size, rng, list.indexOf(prefs.getString("lastMayor", "") ?: ""), list.indexOf(prefs.getString("lastInsider", "") ?: ""))
+        } else {
+            Rules.assignRoles(list, undercover, white, loadHistory(), rng)
+        }
 
         players.clear()
         list.forEachIndexed { i, n ->
-            val r = roles[i]
-            players.add(Player(n, r, when (r) { Role.CIVIL -> civilWord; Role.UNDERCOVER -> undercoverWord; Role.MR_WHITE -> null }))
+            val word = when (roles[i]) {
+                Role.CIVIL -> if (mayor) null else civilWord
+                Role.UNDERCOVER -> undercoverWord
+                Role.MR_WHITE -> null
+                Role.ALCALDE, Role.INFILTRADO -> civilWord
+            }
+            players.add(Player(n, roles[i], word))
         }
+        whiteOptions = if (!mayor && roundHelp == WhiteHelp.OPCIONES && Role.MR_WHITE in roles) {
+            val sameCategory = allWords.filter { it.categoria == pair.categoria && it.id != pair.id && (picante || !it.picante) }
+            Rules.whiteOptions(civilWord, undercoverWord, sameCategory.flatMap { listOf(it.a, it.b) }, rng)
+        } else emptyList()
         list.forEach { if (it !in scores) scores[it] = 0 }
         round = 1
         order = newOrder()
         screen = Screen.Reveal(0)
     }
 
-    private fun newOrder() = Rules.clueOrder(players.map { it.role }, players.map { it.alive }, rng)
+    private fun newOrder(): List<Int> {
+        val roles = players.map { it.role }
+        val alive = players.map { it.alive }
+        return when (roundType) {
+            GameType.PREGUNTAS -> Rules.questionOrder(roles, alive, rng)
+            GameType.CLASICO -> Rules.clueOrder(roles, alive, rng)
+            GameType.ALCALDE -> emptyList()
+        }
+    }
 
     fun nextReveal(index: Int) {
         if (index + 1 < players.size) {
             screen = Screen.Reveal(index + 1)
         } else {
             commitRound()
-            screen = Screen.Discuss
+            if (roundType == GameType.ALCALDE) {
+                timerEnd = System.currentTimeMillis() + MAYOR_MS
+                screen = Screen.Ask
+            } else {
+                screen = Screen.Discuss
+            }
         }
+    }
+
+    // ---------- Modo alcalde ----------
+
+    val mayorIndex get() = players.indexOfFirst { it.role == Role.ALCALDE }
+
+    /** Alguien dijo la palabra: ahora hay que descubrir al Infiltrado. */
+    fun wordGuessed() {
+        timerEnd = 0L
+        screen = Screen.Hunt
+    }
+
+    /** El grupo acusa a alguien de ser el Infiltrado. */
+    fun accuse(index: Int) = finish(if (players[index].role == Role.INFILTRADO) Winner.PUEBLO else Winner.INFILTRADO)
+
+    /** Se acabó el temporizador (ya sonó). En el modo alcalde, si nadie adivinó, pierden todos. */
+    fun onTimerEnd() {
+        if (screen == Screen.Ask) finish(Winner.TIEMPO)
     }
 
     /**
@@ -191,7 +253,14 @@ class Game(context: Context) {
         // Si este par salió porque ya se habían usado todas, se empieza la cuenta de nuevo
         val base = if (id in used && pool.isNotEmpty() && used.containsAll(pool)) used - pool else used
         prefs.edit().putStringSet("used2", base + id).remove("used").apply()
-        saveHistory(Rules.pushHistory(loadHistory(), players.map { it.name }, players.map { it.role }))
+        if (roundType == GameType.ALCALDE) {
+            prefs.edit()
+                .putString("lastMayor", players.firstOrNull { it.role == Role.ALCALDE }?.name)
+                .putString("lastInsider", players.firstOrNull { it.role == Role.INFILTRADO }?.name)
+                .apply()
+        } else {
+            saveHistory(Rules.pushHistory(loadHistory(), players.map { it.name }, players.map { it.role }))
+        }
     }
 
     fun eliminate(index: Int) {
@@ -272,6 +341,8 @@ class Game(context: Context) {
         o.put("players", ps).put("order", ord)
         o.put("round", round).put("civil", civilWord).put("under", undercoverWord).put("cat", category)
         pairId?.let { o.put("pair", it) }
+        o.put("type", roundType.name).put("help", roundHelp.name).put("timer", timerEnd)
+        o.put("options", JSONArray().apply { whiteOptions.forEach { put(it) } })
         when (s) {
             is Screen.Reveal -> o.put("screen", "reveal").put("index", s.index)
             is Screen.Discuss -> o.put("screen", "discuss")
@@ -279,6 +350,8 @@ class Game(context: Context) {
             is Screen.Eliminated -> o.put("screen", "eliminated").put("index", s.index)
             is Screen.WhiteGuess -> o.put("screen", "whiteguess").put("index", s.index)
             is Screen.GuessFailed -> o.put("screen", "guessfailed").put("index", s.index).put("guess", s.guess)
+            is Screen.Ask -> o.put("screen", "ask")
+            is Screen.Hunt -> o.put("screen", "hunt")
             is Screen.Result -> {
                 val g = JSONObject()
                 s.gained.forEach { (k, v) -> g.put(k, v) }
@@ -302,7 +375,7 @@ class Game(context: Context) {
             val list = (0 until ps.length()).map { i ->
                 val p = ps.getJSONObject(i)
                 val role = Role.valueOf(p.getString("r"))
-                Player(p.getString("n"), role, if (role == Role.MR_WHITE) null else p.getString("w"), p.getBoolean("a"))
+                Player(p.getString("n"), role, p.getString("w").ifEmpty { null }, p.getBoolean("a"))
             }
             if (list.isEmpty()) return
             val ord = o.getJSONArray("order")
@@ -314,6 +387,8 @@ class Game(context: Context) {
                 "eliminated" -> Screen.Eliminated(index)
                 "whiteguess" -> Screen.WhiteGuess(index)
                 "guessfailed" -> Screen.GuessFailed(index, o.optString("guess"))
+                "ask" -> Screen.Ask
+                "hunt" -> Screen.Hunt
                 "result" -> {
                     val g = o.getJSONObject("gained")
                     Screen.Result(Winner.valueOf(o.getString("winner")), g.keys().asSequence().associateWith { g.getInt(it) })
@@ -329,14 +404,26 @@ class Game(context: Context) {
             undercoverWord = o.getString("under")
             category = o.getString("cat")
             pairId = if (scr is Screen.Reveal) o.optString("pair").ifEmpty { null } else null
+            roundType = runCatching { GameType.valueOf(o.getString("type")) }.getOrDefault(GameType.CLASICO)
+            roundHelp = runCatching { WhiteHelp.valueOf(o.getString("help")) }.getOrDefault(WhiteHelp.NADA)
+            whiteOptions = o.optJSONArray("options")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList()
+            // El temporizador sigue donde iba; si en el modo alcalde ya se acabó, suena y termina la ronda
+            val now = System.currentTimeMillis()
+            val timer = o.optLong("timer", 0L)
+            timerEnd = if (timer > now) timer else if (scr == Screen.Ask) now else 0L
             screen = scr
         } catch (e: Exception) {
             prefs.edit().remove("state").apply()
         }
     }
 
+    private inline fun <reified T : Enum<T>> enumPref(key: String, default: T): T =
+        runCatching { enumValueOf<T>(prefs.getString(key, null) ?: default.name) }.getOrDefault(default)
+
     companion object {
         const val RESUME_MS = 6 * 60 * 60 * 1000L
+        /** Tiempo para adivinar la palabra en el modo alcalde. */
+        const val MAYOR_MS = 4 * 60 * 1000L
 
         private fun loadWords(context: Context): List<WordPair> {
             val text = context.assets.open("palabras.json").bufferedReader(Charsets.UTF_8).use { it.readText() }

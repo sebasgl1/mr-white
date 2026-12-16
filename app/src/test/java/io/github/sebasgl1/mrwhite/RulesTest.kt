@@ -91,6 +91,57 @@ class RulesTest {
         assertEquals(listOf(0, 0, 0, 6, 2), Rules.points(Winner.MR_WHITE, dos, listOf(true, true, true, false, true), 3))
     }
 
+    @Test fun preguntasEnCadenaConTodosLosVivos() {
+        val rng = Random(5)
+        val roles = listOf(Role.MR_WHITE, Role.CIVIL, Role.CIVIL, Role.UNDERCOVER, Role.CIVIL, Role.CIVIL)
+        val alive = listOf(true, true, true, true, false, true)
+        val firsts = mutableSetOf<Int>()
+        repeat(200) {
+            val order = Rules.questionOrder(roles, alive, rng)
+            assertEquals(5, order.size)
+            assertEquals(setOf(0, 1, 2, 3, 5), order.toSet())
+            assertTrue(roles[order.first()] != Role.MR_WHITE)
+            firsts.add(order.first())
+        }
+        // No empieza siempre el mismo
+        assertTrue(firsts.size >= 3)
+    }
+
+    @Test fun alcaldeEInfiltradoSinRepetir() {
+        val rng = Random(9)
+        repeat(300) {
+            val roles = Rules.mayorRoles(5, rng, lastMayor = 2, lastInsider = 4)
+            assertEquals(1, roles.count { it == Role.ALCALDE })
+            assertEquals(1, roles.count { it == Role.INFILTRADO })
+            assertEquals(3, roles.count { it == Role.CIVIL })
+            assertTrue(roles[2] != Role.ALCALDE)
+            assertTrue(roles[4] != Role.INFILTRADO)
+        }
+        // Con el mínimo de jugadores también funciona
+        assertEquals(2, Rules.mayorRoles(4, rng, 0, 1).count { it != Role.CIVIL })
+    }
+
+    @Test fun opcionesParaMrWhite() {
+        val rng = Random(2)
+        val otros = listOf("Pizza", "Arroz", "Pan", "pan", "Sopa", "Café", "Taco", "Miel", "Leche", "Queso", "Sal", "Torta")
+        repeat(50) {
+            val ops = Rules.whiteOptions("Café", "Té", otros, rng)
+            assertEquals(10, ops.size)
+            assertTrue("Café" in ops && "Té" in ops)
+            assertEquals("sin repetidas", ops.size, ops.map { Rules.normalize(it) }.toSet().size)
+        }
+        // Si la categoría es pequeña, salen las que haya
+        assertEquals(3, Rules.whiteOptions("Café", "Té", listOf("Pan", "cafe"), rng).size)
+    }
+
+    @Test fun puntosModoAlcalde() {
+        val roles = listOf(Role.ALCALDE, Role.CIVIL, Role.INFILTRADO, Role.CIVIL)
+        val vivos = List(4) { true }
+        assertEquals(listOf(2, 2, 0, 2), Rules.points(Winner.PUEBLO, roles, vivos))
+        assertEquals(listOf(0, 0, 6, 0), Rules.points(Winner.INFILTRADO, roles, vivos))
+        assertEquals(listOf(0, 0, 0, 0), Rules.points(Winner.TIEMPO, roles, vivos))
+    }
+
     @Test fun adivinanzaFlexible() {
         assertTrue(Rules.sameWord("papa frita", "Papas fritas"))
         assertTrue(Rules.sameWord("  CAFE ", "Café"))

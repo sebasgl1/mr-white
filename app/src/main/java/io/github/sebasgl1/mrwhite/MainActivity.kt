@@ -151,6 +151,7 @@ fun TimerAlarm(game: Game) {
         if (game.timerEnd == end) {
             game.timerEnd = 0L
             buzz(ctx)
+            game.onTimerEnd()
         }
     }
 }
@@ -198,6 +199,8 @@ fun App(game: Game) {
                 is Screen.WhiteGuess -> WhiteGuessScreen(game, screen.index)
                 is Screen.GuessFailed -> GuessFailedScreen(game, screen)
                 is Screen.Result -> ResultScreen(game, screen)
+                Screen.Ask -> AskScreen(game)
+                Screen.Hunt -> HuntScreen(game)
             }
         }
     }
@@ -270,7 +273,12 @@ fun Muted(text: String, modifier: Modifier = Modifier, align: TextAlign = TextAl
     Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 15.sp, textAlign = align, modifier = modifier)
 }
 
-fun roleColor(r: Role) = when (r) { Role.CIVIL -> CivilColor; Role.UNDERCOVER -> UndercoverColor; Role.MR_WHITE -> WhiteColor }
+fun roleColor(r: Role) = when (r) {
+    Role.CIVIL -> CivilColor
+    Role.UNDERCOVER, Role.INFILTRADO -> UndercoverColor
+    Role.MR_WHITE -> WhiteColor
+    Role.ALCALDE -> Gold
+}
 
 /** Al salir de una pantalla con campo de texto, cierra el teclado para que no aplaste la siguiente pantalla. */
 @Composable
@@ -313,6 +321,10 @@ fun HowToScreen(game: Game) {
             "4. Última chance" to "Si eliminan a Mr. White, puede ganar adivinando la palabra de los civiles.",
             "🏆 Ganan" to "Los civiles, si eliminan a todos los impostores. Los impostores, si llegan a quedar con solo un civil vivo.",
             "⭐ Puntos" to "Civiles que ganan: +2. Undercover vivo al ganar: +10. Mr. White vivo al ganar o si adivina: +6 (y +2 para los demás impostores que sigan vivos).",
+            "💡 Ayuda para Mr. White" to "Opcional. Con \"Categoría\" ve de qué tema es la palabra. Con \"Opciones\" ve una lista donde está la palabra de los civiles (y también la del Undercover, como trampa) y al final adivina eligiendo de esa lista.",
+            "❓ Modo preguntas" to "Igual que el clásico, pero en vez de pistas se pregunta en cadena: cada uno le hace una pregunta sobre su palabra al siguiente (\"¿dónde lo encuentras?\"). Respuestas cortas y sin decir la palabra.",
+            "🏛️ Modo alcalde" to "Otro juego con las mismas palabras. El Alcalde (público) sabe la palabra y solo responde Sí, No o No sé. Tienen 4 minutos para adivinarla con preguntas. En secreto, el Infiltrado también la sabe y los guía sin que se note.",
+            "🎯 Alcalde: final" to "Si la adivinan, discuten y acusan a alguien: si es el Infiltrado, +2 para todos los demás; si no, el Infiltrado gana +6. Si se acaba el tiempo, nadie suma.",
         )
         rules.forEach { (t, d) ->
             Card(
@@ -332,6 +344,7 @@ fun HowToScreen(game: Game) {
 
 // ---------- Configuración ----------
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SetupScreen(game: Game) {
     HideKeyboardOnExit()
@@ -383,37 +396,69 @@ fun SetupScreen(game: Game) {
                 }
             }
             item {
-                SectionTitle("Roles")
-                Stepper("🕵️ Undercover", game.undercover,
-                    canDec = game.undercover > 0 && game.impostors > 1,
-                    canInc = game.impostors < game.maxImpostors(),
-                ) { game.setCounts(game.undercover + it, game.white) }
-                Spacer(Modifier.height(8.dp))
-                Stepper("🎩 Mr. White", game.white,
-                    canDec = game.white > 0 && game.impostors > 1,
-                    canInc = game.impostors < game.maxImpostors(),
-                ) { game.setCounts(game.undercover, game.white + it) }
-                Spacer(Modifier.height(8.dp))
-                Muted("👥 Civiles: ${maxOf(0, game.civilians)}", Modifier.padding(start = 4.dp))
-                if (game.names.size >= 3) {
-                    val (rUc, rMw) = game.recommended()
-                    Row(
-                        Modifier.fillMaxWidth().padding(top = 10.dp)
-                            .background(MaterialTheme.colorScheme.secondaryContainer, RoundedCornerShape(14.dp))
-                            .padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
-                            Text("Recomendado para ${game.names.size} jugadores", fontSize = 13.sp, color = Gold)
-                            Text(
-                                "$rUc Undercover · $rMw Mr. White" + if (game.isRecommended) "  ✓" else "",
-                                fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            )
+                SectionTitle("Modo de juego")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GameType.entries.forEach { t ->
+                        FilterChip(
+                            selected = game.tipo == t,
+                            onClick = { game.tipo = t; game.saveConfig() },
+                            label = { Text(t.label) },
+                            modifier = Modifier.testTag("tipo-${t.name}"),
+                        )
+                    }
+                }
+                Muted(game.tipo.desc, Modifier.padding(top = 2.dp, start = 4.dp))
+
+                if (game.tipo == GameType.ALCALDE) {
+                    SectionTitle("Roles")
+                    Muted("🏛️ Un Alcalde (todos saben quién es) y 🕵️ un Infiltrado secreto. El resto son civiles.", Modifier.padding(start = 4.dp))
+                } else {
+                    SectionTitle("Roles")
+                    Stepper("🕵️ Undercover", game.undercover,
+                        canDec = game.undercover > 0 && game.impostors > 1,
+                        canInc = game.impostors < game.maxImpostors(),
+                    ) { game.setCounts(game.undercover + it, game.white) }
+                    Spacer(Modifier.height(8.dp))
+                    Stepper("🎩 Mr. White", game.white,
+                        canDec = game.white > 0 && game.impostors > 1,
+                        canInc = game.impostors < game.maxImpostors(),
+                    ) { game.setCounts(game.undercover, game.white + it) }
+                    Spacer(Modifier.height(8.dp))
+                    Muted("👥 Civiles: ${maxOf(0, game.civilians)}", Modifier.padding(start = 4.dp))
+                    if (game.names.size >= 3) {
+                        val (rUc, rMw) = game.recommended()
+                        Row(
+                            Modifier.fillMaxWidth().padding(top = 10.dp)
+                                .background(MaterialTheme.colorScheme.secondaryContainer, RoundedCornerShape(14.dp))
+                                .padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
+                                Text("Recomendado para ${game.names.size} jugadores", fontSize = 13.sp, color = Gold)
+                                Text(
+                                    "$rUc Undercover · $rMw Mr. White" + if (game.isRecommended) "  ✓" else "",
+                                    fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                )
+                            }
+                            if (!game.isRecommended) {
+                                TextButton(onClick = { game.applyRecommended() }) { Text("Usar", color = Gold) }
+                            }
                         }
-                        if (!game.isRecommended) {
-                            TextButton(onClick = { game.applyRecommended() }) { Text("Usar", color = Gold) }
+                    }
+                    if (game.white > 0) {
+                        SectionTitle("Ayuda para Mr. White")
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            WhiteHelp.entries.forEach { h ->
+                                FilterChip(
+                                    selected = game.ayuda == h,
+                                    onClick = { game.ayuda = h; game.saveConfig() },
+                                    label = { Text(h.label) },
+                                    modifier = Modifier.testTag("ayuda-${h.name}"),
+                                )
+                            }
                         }
+                        Muted(game.ayuda.desc, Modifier.padding(top = 2.dp, start = 4.dp))
                     }
                 }
 
@@ -533,18 +578,86 @@ fun RevealScreen(game: Game, s: Screen.Reveal) {
                     Text(if (seen) "Mantén presionado para verla otra vez" else "Mantén presionado para ver tu palabra", fontSize = 19.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
                     Spacer(Modifier.height(8.dp))
                     Muted("Se oculta al soltar. Que nadie más mire 👀", align = TextAlign.Center)
-                } else if (p.role == Role.MR_WHITE) {
-                    Text("🎩", fontSize = 64.sp)
-                    Spacer(Modifier.height(8.dp))
-                    Text("Eres Mr. White", fontSize = 34.sp, fontWeight = FontWeight.Black, color = WhiteColor, textAlign = TextAlign.Center)
-                    Spacer(Modifier.height(8.dp))
-                    Muted("No tienes palabra. Escucha las pistas y disimula.", align = TextAlign.Center)
                 } else {
-                    Muted("Tu palabra es", align = TextAlign.Center)
-                    Spacer(Modifier.height(10.dp))
-                    Text(p.word ?: "", fontSize = 40.sp, fontWeight = FontWeight.Black, textAlign = TextAlign.Center, color = Gold)
+                    RevealContent(game, p)
                 }
             }
+        }
+    }
+}
+
+/** Lo que ve cada jugador mientras mantiene presionado, según su rol y el modo de juego. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun RevealContent(game: Game, p: Player) {
+    when {
+        p.role == Role.MR_WHITE -> {
+            Text("🎩", fontSize = if (game.whiteOptions.isEmpty()) 64.sp else 40.sp)
+            Spacer(Modifier.height(8.dp))
+            Text("Eres Mr. White", fontSize = 34.sp, fontWeight = FontWeight.Black, color = WhiteColor, textAlign = TextAlign.Center)
+            Spacer(Modifier.height(8.dp))
+            when {
+                game.whiteOptions.isNotEmpty() -> {
+                    Muted("No tienes palabra, pero es una de estas:", align = TextAlign.Center)
+                    Spacer(Modifier.height(10.dp))
+                    WordChips(game.whiteOptions)
+                }
+                game.roundHelp == WhiteHelp.CATEGORIA -> {
+                    Muted("No tienes palabra. Su categoría es", align = TextAlign.Center)
+                    Spacer(Modifier.height(6.dp))
+                    Text(game.category, fontSize = 28.sp, fontWeight = FontWeight.Bold, color = Gold, textAlign = TextAlign.Center)
+                }
+                else -> Muted("No tienes palabra. Escucha las pistas y disimula.", align = TextAlign.Center)
+            }
+        }
+        p.role == Role.ALCALDE || p.role == Role.INFILTRADO -> {
+            val mayor = p.role == Role.ALCALDE
+            Text(if (mayor) "🏛️" else "🕵️", fontSize = 56.sp)
+            Text(if (mayor) "Eres el Alcalde" else "Eres el Infiltrado", fontSize = 30.sp, fontWeight = FontWeight.Black,
+                color = roleColor(p.role), textAlign = TextAlign.Center)
+            Spacer(Modifier.height(10.dp))
+            Muted("La palabra es", align = TextAlign.Center)
+            Text(p.word ?: "", fontSize = 38.sp, fontWeight = FontWeight.Black, textAlign = TextAlign.Center, color = Gold)
+            Spacer(Modifier.height(10.dp))
+            Muted(
+                if (mayor) "Todos sabrán que eres el Alcalde. Solo puedes responder Sí, No o No sé."
+                else "Es secreto. Ayuda a que la adivinen a tiempo, pero sin que se note que ya la sabes.",
+                align = TextAlign.Center,
+            )
+        }
+        p.word == null -> {
+            Text("🙋", fontSize = 56.sp)
+            Text("No sabes la palabra", fontSize = 30.sp, fontWeight = FontWeight.Black, color = CivilColor, textAlign = TextAlign.Center)
+            Spacer(Modifier.height(10.dp))
+            Muted("Eres civil. Hazle preguntas de sí o no al Alcalde para adivinarla, y ojo con el Infiltrado.", align = TextAlign.Center)
+        }
+        else -> {
+            Muted("Tu palabra es", align = TextAlign.Center)
+            Spacer(Modifier.height(10.dp))
+            Text(p.word ?: "", fontSize = 40.sp, fontWeight = FontWeight.Black, textAlign = TextAlign.Center, color = Gold)
+        }
+    }
+}
+
+/** Palabras en fichas, centradas y acomodándose al ancho. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun WordChips(words: List<String>, selected: String? = null, onPick: ((String) -> Unit)? = null) {
+    FlowRow(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        words.forEach { w ->
+            val on = w == selected
+            Text(
+                w, fontSize = 17.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Normal,
+                color = if (on) Ink else MaterialTheme.colorScheme.onBackground,
+                modifier = Modifier
+                    .background(if (on) Gold else MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(12.dp))
+                    .then(if (onPick != null) Modifier.testTag("opcion").clickable { onPick(w) } else Modifier)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+            )
         }
     }
 }
@@ -554,9 +667,14 @@ fun RevealScreen(game: Game, s: Screen.Reveal) {
 @Composable
 fun DiscussScreen(game: Game) {
     Page(bottom = { BigButton("Ir a votar") { game.screen = Screen.Vote } }) {
+        val questions = game.roundType == GameType.PREGUNTAS
         Text("Ronda ${game.round}", fontSize = 30.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(4.dp))
-        Muted("Cada jugador dice una pista de su palabra, en este orden:")
+        Muted(
+            if (questions) "Cada uno le hace una pregunta sobre su palabra al que le sigue. Respuestas cortas y sin decir la palabra:"
+            else "Cada jugador dice una pista de su palabra, en este orden:"
+        )
+        if (questions) Muted("Ej.: ¿Dónde lo encuentras? ¿Lo regalarías? ¿Cuánto cuesta?", Modifier.padding(top = 6.dp))
         Spacer(Modifier.height(14.dp))
         game.order.forEachIndexed { pos, idx ->
             Row(
@@ -569,7 +687,12 @@ fun DiscussScreen(game: Game) {
                     Text("${pos + 1}", fontWeight = FontWeight.Bold, color = if (pos == 0) Ink else MaterialTheme.colorScheme.onBackground)
                 }
                 Spacer(Modifier.width(14.dp))
-                Text(game.players[idx].name, fontSize = 18.sp)
+                if (questions) {
+                    val next = game.players[game.order[(pos + 1) % game.order.size]].name
+                    Text("${game.players[idx].name}  →  $next", fontSize = 18.sp)
+                } else {
+                    Text(game.players[idx].name, fontSize = 18.sp)
+                }
             }
         }
         val out = game.players.filter { !it.alive }
@@ -582,12 +705,10 @@ fun DiscussScreen(game: Game) {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+/** Segundos que faltan para [end], refrescándose; el aviso al terminar lo da TimerAlarm. */
 @Composable
-fun DiscussionTimer(game: Game) {
+fun secondsLeft(end: Long): Int {
     var now by remember { mutableStateOf(System.currentTimeMillis()) }
-    val end = game.timerEnd
-    // Solo refresca lo que se ve; el aviso al terminar lo da TimerAlarm
     LaunchedEffect(end) {
         while (end > 0) {
             now = System.currentTimeMillis()
@@ -595,7 +716,14 @@ fun DiscussionTimer(game: Game) {
             delay(250)
         }
     }
-    val left = if (end > 0) ((end - now + 999) / 1000).toInt().coerceAtLeast(0) else 0
+    return if (end > 0) ((end - now + 999) / 1000).toInt().coerceAtLeast(0) else 0
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun DiscussionTimer(game: Game) {
+    val end = game.timerEnd
+    val left = secondsLeft(end)
     val running = end > 0
     // En columna y con fila que se acomoda: no se desborda en pantallas pequeñas ni con letra grande
     Column {
@@ -668,6 +796,7 @@ fun EliminatedScreen(game: Game, index: Int) {
 fun WhiteGuessScreen(game: Game, index: Int) {
     val p = game.players[index]
     var guess by remember { mutableStateOf("") }
+    val options = game.whiteOptions
     Page(bottom = { BigButton("Adivinar", enabled = guess.isNotBlank(), color = WhiteColor) { game.whiteGuess(index, guess) } }) {
         Spacer(Modifier.height(30.dp))
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -676,19 +805,27 @@ fun WhiteGuessScreen(game: Game, index: Int) {
             Text("¡${p.name} era Mr. White!", fontSize = 30.sp, fontWeight = FontWeight.Black, textAlign = TextAlign.Center)
             Spacer(Modifier.height(10.dp))
             Muted("Tiene una última oportunidad: si adivina la palabra de los civiles, gana.", align = TextAlign.Center)
+            if (game.roundHelp != WhiteHelp.NADA) {
+                Spacer(Modifier.height(8.dp))
+                Muted("Categoría: ${game.category}", align = TextAlign.Center)
+            }
             Spacer(Modifier.height(22.dp))
-            OutlinedTextField(
-                value = guess,
-                onValueChange = { guess = it.take(40) },
-                placeholder = { Text("La palabra es…") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp),
-                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { if (guess.isNotBlank()) game.whiteGuess(index, guess) }),
-            )
-            Spacer(Modifier.height(8.dp))
-            Muted("No importan tildes, mayúsculas ni plurales.", align = TextAlign.Center)
+            if (options.isNotEmpty()) {
+                WordChips(options, selected = guess) { guess = it }
+            } else {
+                OutlinedTextField(
+                    value = guess,
+                    onValueChange = { guess = it.take(40) },
+                    placeholder = { Text("La palabra es…") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { if (guess.isNotBlank()) game.whiteGuess(index, guess) }),
+                )
+                Spacer(Modifier.height(8.dp))
+                Muted("No importan tildes, mayúsculas ni plurales.", align = TextAlign.Center)
+            }
         }
     }
 }
@@ -697,16 +834,91 @@ fun WhiteGuessScreen(game: Game, index: Int) {
 fun GuessFailedScreen(game: Game, s: Screen.GuessFailed) {
     Page(scroll = false, bottom = {
         BigButton("No era, continuar") { game.continueAfterElimination() }
-        Spacer(Modifier.height(10.dp))
-        GhostButton("El grupo la da por buena") { game.acceptGuess(s.index) }
+        if (game.whiteOptions.isEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            GhostButton("El grupo la da por buena") { game.acceptGuess(s.index) }
+        }
     }) {
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
             Text("❌", fontSize = 64.sp)
             Spacer(Modifier.height(12.dp))
             Text("No era \"${s.guess}\"", fontSize = 28.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
             Spacer(Modifier.height(8.dp))
-            Muted("${game.players[s.index].name} queda eliminado y el juego sigue. Si era la misma palabra dicha de otra forma, el grupo puede darla por buena.", align = TextAlign.Center)
+            Muted(
+                "${game.players[s.index].name} queda eliminado y el juego sigue." +
+                    if (game.whiteOptions.isEmpty()) " Si era la misma palabra dicha de otra forma, el grupo puede darla por buena." else "",
+                align = TextAlign.Center,
+            )
         }
+    }
+}
+
+// ---------- Modo alcalde ----------
+
+@Composable
+fun AskScreen(game: Game) {
+    val left = secondsLeft(game.timerEnd)
+    val mayor = game.players.getOrNull(game.mayorIndex)?.name ?: ""
+    Page(bottom = { BigButton("¡La adivinaron!", color = CivilColor) { game.wordGuessed() } }) {
+        Text("¡A preguntar!", fontSize = 30.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(4.dp))
+        Muted("Háganle al Alcalde preguntas de sí o no hasta adivinar la palabra. Solo puede responder Sí, No o No sé.")
+        Spacer(Modifier.height(18.dp))
+        Row(
+            Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface, RoundedCornerShape(16.dp)).padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("🏛️", fontSize = 34.sp)
+            Spacer(Modifier.width(14.dp))
+            Column {
+                Muted("Alcalde")
+                Text(mayor, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        Muted("Categoría: ${game.category}", Modifier.fillMaxWidth(), align = TextAlign.Center)
+        Spacer(Modifier.height(24.dp))
+        Text(
+            "%d:%02d".format(left / 60, left % 60), fontSize = 72.sp, fontWeight = FontWeight.Black,
+            color = if (left <= 30) UndercoverColor else MaterialTheme.colorScheme.onBackground,
+            textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().testTag("ask-timer"),
+        )
+        Spacer(Modifier.height(12.dp))
+        Muted("Cuando alguien diga la palabra, toquen \"¡La adivinaron!\". Si se acaba el tiempo, pierden todos.", Modifier.fillMaxWidth(), align = TextAlign.Center)
+    }
+}
+
+@Composable
+fun HuntScreen(game: Game) {
+    var pick by remember { mutableIntStateOf(-1) }
+    Page {
+        Text("¡La adivinaron! 🎉", fontSize = 30.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(4.dp))
+        Muted("Pero alguien ya la sabía y los fue guiando. Discutan quién es el Infiltrado y tóquenlo.")
+        Spacer(Modifier.height(12.dp))
+        WordBox("La palabra", game.civilWord, Gold, Modifier.fillMaxWidth())
+        SectionTitle("¿Quién es el Infiltrado?")
+        game.players.forEachIndexed { i, p ->
+            if (p.role != Role.ALCALDE) {
+                Card(
+                    Modifier.fillMaxWidth().padding(vertical = 4.dp).clickable { pick = i },
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                ) {
+                    Text(p.name, fontSize = 19.sp, modifier = Modifier.padding(horizontal = 18.dp, vertical = 18.dp))
+                }
+            }
+        }
+        SectionTitle("Temporizador de discusión")
+        DiscussionTimer(game)
+    }
+    if (pick >= 0) {
+        AlertDialog(
+            onDismissRequest = { pick = -1 },
+            title = { Text("¿Acusar a ${game.players[pick].name}?") },
+            confirmButton = { TextButton(onClick = { val i = pick; pick = -1; game.accuse(i) }) { Text("Acusar") } },
+            dismissButton = { TextButton(onClick = { pick = -1 }) { Text("Cancelar") } },
+        )
     }
 }
 
@@ -718,6 +930,9 @@ fun ResultScreen(game: Game, s: Screen.Result) {
         Winner.CIVILES -> Triple("🎉", "¡Ganan los civiles!", CivilColor)
         Winner.IMPOSTORES -> Triple("🕵️", "¡Ganan los impostores!", UndercoverColor)
         Winner.MR_WHITE -> Triple("🎩", "¡Mr. White adivinó!", WhiteColor)
+        Winner.PUEBLO -> Triple("🎯", "¡Atraparon al Infiltrado!", CivilColor)
+        Winner.INFILTRADO -> Triple("🕵️", "¡El Infiltrado se escapó!", UndercoverColor)
+        Winner.TIEMPO -> Triple("⏰", "Se acabó el tiempo", WhiteColor)
     }
     var askReset by remember { mutableStateOf(false) }
     if (askReset) {
@@ -739,9 +954,16 @@ fun ResultScreen(game: Game, s: Screen.Result) {
             Text(title, fontSize = 30.sp, fontWeight = FontWeight.Black, color = color, textAlign = TextAlign.Center)
         }
         Spacer(Modifier.height(16.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            WordBox("Civiles", game.civilWord, CivilColor, Modifier.weight(1f))
-            WordBox("Undercover", game.undercoverWord, UndercoverColor, Modifier.weight(1f))
+        if (game.roundType == GameType.ALCALDE) {
+            WordBox("La palabra", game.civilWord, Gold, Modifier.fillMaxWidth())
+            if (s.winner == Winner.TIEMPO) {
+                Muted("Nadie la adivinó a tiempo: esta ronda nadie suma.", Modifier.fillMaxWidth().padding(top = 8.dp), align = TextAlign.Center)
+            }
+        } else {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                WordBox("Civiles", game.civilWord, CivilColor, Modifier.weight(1f))
+                WordBox("Undercover", game.undercoverWord, UndercoverColor, Modifier.weight(1f))
+            }
         }
         Muted("Categoría: ${game.category}", Modifier.fillMaxWidth().padding(top = 8.dp), align = TextAlign.Center)
 

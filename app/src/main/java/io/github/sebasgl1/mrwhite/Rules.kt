@@ -3,9 +3,26 @@ package io.github.sebasgl1.mrwhite
 import java.text.Normalizer
 import java.util.Random
 
-enum class Role(val label: String) { CIVIL("Civil"), UNDERCOVER("Undercover"), MR_WHITE("Mr. White") }
+enum class Role(val label: String) {
+    CIVIL("Civil"), UNDERCOVER("Undercover"), MR_WHITE("Mr. White"),
+    // Modo alcalde
+    ALCALDE("Alcalde"), INFILTRADO("Infiltrado"),
+}
 
-enum class Winner { CIVILES, IMPOSTORES, MR_WHITE }
+/** CIVILES, IMPOSTORES y MR_WHITE son del juego clásico; PUEBLO, INFILTRADO y TIEMPO, del modo alcalde. */
+enum class Winner { CIVILES, IMPOSTORES, MR_WHITE, PUEBLO, INFILTRADO, TIEMPO }
+
+enum class GameType(val label: String, val desc: String) {
+    CLASICO("Clásico", "Cada uno dice una pista de su palabra."),
+    PREGUNTAS("Preguntas", "En vez de pistas, se hacen preguntas en cadena: cada uno le pregunta algo a otro sobre su palabra."),
+    ALCALDE("Alcalde", "El Alcalde sabe la palabra y solo responde sí o no. Adivínenla en 4 minutos y luego descubran al Infiltrado, que también la sabía."),
+}
+
+enum class WhiteHelp(val label: String, val desc: String) {
+    NADA("Sin ayuda", "Mr. White no recibe nada."),
+    CATEGORIA("Categoría", "Mr. White ve la categoría de la palabra."),
+    OPCIONES("Opciones", "Mr. White ve una lista de palabras y una es la de los civiles. Al final adivina eligiendo de la lista."),
+}
 
 /** Reglas del juego sin nada de Android, para poder probarlas en cada compilación. */
 object Rules {
@@ -57,7 +74,7 @@ object Rules {
     fun pushHistory(hist: Map<String, String>, names: List<String>, roles: List<Role>): Map<String, String> {
         val out = hist.toMutableMap()
         names.forEachIndexed { i, n ->
-            val c = when (roles[i]) { Role.CIVIL -> 'C'; Role.UNDERCOVER -> 'U'; Role.MR_WHITE -> 'W' }
+            val c = when (roles[i]) { Role.UNDERCOVER -> 'U'; Role.MR_WHITE -> 'W'; else -> 'C' }
             out[n] = ((out[n] ?: "") + c).takeLast(6)
         }
         return out
@@ -72,6 +89,37 @@ object Rules {
         return live.drop(start) + live.take(start)
     }
 
+    /**
+     * Modo preguntas: cadena al azar donde cada uno le pregunta al siguiente y el último al primero.
+     * Así todos preguntan y responden una vez, sin que sea siempre al vecino. Mr. White nunca empieza.
+     */
+    fun questionOrder(roles: List<Role>, alive: List<Boolean>, rng: Random): List<Int> {
+        val live = roles.indices.filter { alive[it] }.shuffled(rng)
+        val start = live.indexOfFirst { roles[it] != Role.MR_WHITE }
+        return if (start <= 0) live else live.drop(start) + live.take(start)
+    }
+
+    /** Modo alcalde: un Alcalde y un Infiltrado al azar, evitando repetir los de la ronda anterior. */
+    fun mayorRoles(n: Int, rng: Random, lastMayor: Int = -1, lastInsider: Int = -1): List<Role> {
+        val all = (0 until n).toList()
+        val mayors = all.filter { it != lastMayor }.ifEmpty { all }
+        val mayor = mayors[rng.nextInt(mayors.size)]
+        val others = all.filter { it != mayor }
+        val insiders = others.filter { it != lastInsider }.ifEmpty { others }
+        val insider = insiders[rng.nextInt(insiders.size)]
+        return all.map { if (it == mayor) Role.ALCALDE else if (it == insider) Role.INFILTRADO else Role.CIVIL }
+    }
+
+    /**
+     * Ayuda "Opciones" para Mr. White: la palabra de los civiles, la del Undercover (como trampa) y otras de la
+     * misma categoría, revueltas y sin repetidas.
+     */
+    fun whiteOptions(civil: String, under: String, others: List<String>, rng: Random, size: Int = 10): List<String> {
+        val seen = mutableSetOf(normalize(civil), normalize(under))
+        val fill = others.shuffled(rng).filter { seen.add(normalize(it)) }.take(size - 2)
+        return (fill + civil + under).shuffled(rng)
+    }
+
     /** Quién gana tras una eliminación, o null si el juego sigue. */
     fun winner(roles: List<Role>, alive: List<Boolean>): Winner? {
         val impostors = roles.indices.count { alive[it] && roles[it] != Role.CIVIL }
@@ -82,6 +130,8 @@ object Rules {
     /**
      * Puntos de la ronda. Civiles que ganan: +2. Impostores vivos al ganar: Undercover +10, Mr. White +6.
      * Si Mr. White adivina: +6 para él y +2 para los demás impostores que sigan vivos.
+     * Modo alcalde: si atrapan al Infiltrado, +2 para todos los demás (Alcalde incluido); si se escapa, +6 para él;
+     * si nadie adivina la palabra a tiempo, nadie suma.
      */
     fun points(w: Winner, roles: List<Role>, alive: List<Boolean>, whiteIndex: Int = -1): List<Int> =
         roles.indices.map { i ->
@@ -91,6 +141,9 @@ object Rules {
                     if (!alive[i]) 0 else if (roles[i] == Role.UNDERCOVER) 10 else if (roles[i] == Role.MR_WHITE) 6 else 0
                 Winner.MR_WHITE ->
                     if (i == whiteIndex) 6 else if (roles[i] != Role.CIVIL && alive[i]) 2 else 0
+                Winner.PUEBLO -> if (roles[i] == Role.INFILTRADO) 0 else 2
+                Winner.INFILTRADO -> if (roles[i] == Role.INFILTRADO) 6 else 0
+                Winner.TIEMPO -> 0
             }
         }
 

@@ -8,6 +8,7 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -48,15 +49,51 @@ class FlowTest {
         return sc
     }
 
+    /** Lo que solo debe verse mientras se mantiene presionado. */
+    private val secretTexts = listOf("Tu palabra es", "Eres Mr. White", "Eres el Alcalde", "Eres el Infiltrado", "No sabes la palabra")
+
+    /** Elige un modo de juego (y la ayuda para Mr. White) en la configuración. */
+    private fun choose(tag: String) {
+        rule.onNodeWithTag("setup-list").performScrollToNode(hasTestTag(tag))
+        rule.onNodeWithTag(tag).performClick()
+    }
+
+    /** Vota a los que vayan quedando hasta que termine la partida. */
+    private fun playUntilResult(): Boolean {
+        repeat(25) {
+            rule.waitForIdle()
+            when {
+                rule.has("Otra ronda") -> return true
+                rule.has("Ir a votar") -> rule.onNodeWithText("Ir a votar").performClick()
+                rule.has("¿A quién eliminan?") -> {
+                    val target = names.first { n -> rule.onAllNodes(hasText(n)).fetchSemanticsNodes().isNotEmpty() }
+                    rule.onNodeWithText(target).performClick()
+                    rule.onNodeWithText("Eliminar").performClick()
+                }
+                rule.has("No era, continuar") -> rule.onNodeWithText("No era, continuar").performClick()
+                rule.has("Adivinar") -> {
+                    // Con la ayuda "Opciones" se elige de la lista; si no, se escribe
+                    val chips = rule.onAllNodesWithTag("opcion")
+                    if (chips.fetchSemanticsNodes().isNotEmpty()) chips[0].performClick()
+                    else rule.onNode(hasSetTextAction()).performTextInput("zzzz")
+                    rule.onNodeWithText("Adivinar").performClick()
+                }
+                rule.has("Continuar") -> rule.onNodeWithText("Continuar").performClick()
+            }
+        }
+        rule.waitForIdle()
+        return rule.has("Otra ronda")
+    }
+
     /** Cada jugador mantiene presionado para ver su palabra y la pasa. */
     private fun revealAll(count: Int) {
         repeat(count) { i ->
             rule.onNodeWithTag("reveal-box").performTouchInput { down(center) }
             rule.waitForIdle()
-            assertTrue("jugador $i no vio nada", rule.has("Tu palabra es") || rule.has("Eres Mr. White"))
+            assertTrue("jugador $i no vio nada", secretTexts.any { rule.has(it) })
             rule.onNodeWithTag("reveal-box").performTouchInput { up() }
             rule.waitForIdle()
-            assertTrue("la palabra quedó a la vista", !rule.has("Tu palabra es") && !rule.has("Eres Mr. White"))
+            assertTrue("la palabra quedó a la vista", secretTexts.none { rule.has(it) })
             val next = if (i + 1 < count) "Listo, pasar al siguiente" else "Listo, empezar"
             rule.onNodeWithText(next).performClick()
         }
@@ -68,27 +105,7 @@ class FlowTest {
             rule.onNodeWithText("1 Undercover · 1 Mr. White", substring = true).assertExists()
             rule.onNodeWithText("Repartir palabras").performClick()
             revealAll(5)
-            var done = false
-            repeat(25) {
-                if (done) return@repeat
-                rule.waitForIdle()
-                when {
-                    rule.has("Otra ronda") -> done = true
-                    rule.has("Ir a votar") -> rule.onNodeWithText("Ir a votar").performClick()
-                    rule.has("¿A quién eliminan?") -> {
-                        val target = names.first { n -> rule.onAllNodes(hasText(n)).fetchSemanticsNodes().isNotEmpty() }
-                        rule.onNodeWithText(target).performClick()
-                        rule.onNodeWithText("Eliminar").performClick()
-                    }
-                    rule.has("No era, continuar") -> rule.onNodeWithText("No era, continuar").performClick()
-                    rule.has("Adivinar") -> {
-                        rule.onNode(hasSetTextAction()).performTextInput("zzzz")
-                        rule.onNodeWithText("Adivinar").performClick()
-                    }
-                    rule.has("Continuar") -> rule.onNodeWithText("Continuar").performClick()
-                }
-            }
-            assertTrue("la partida no terminó", done)
+            assertTrue("la partida no terminó", playUntilResult())
             rule.onNodeWithText("Puntaje acumulado", substring = true, ignoreCase = true).assertExists()
             // Reiniciar puntajes pide confirmación
             rule.onNodeWithText("Reiniciar").performScrollTo().performClick()
@@ -98,6 +115,37 @@ class FlowTest {
             // Otra ronda vuelve a repartir
             rule.onNodeWithText("Otra ronda").performClick()
             rule.onNodeWithTag("reveal-box").assertExists()
+        }
+    }
+
+    @Test fun modoPreguntasConOpcionesParaMrWhite() {
+        launchAndAddPlayers(5).use {
+            choose("tipo-PREGUNTAS")
+            choose("ayuda-OPCIONES")
+            rule.onNodeWithText("Repartir palabras").performClick()
+            revealAll(5)
+            // En vez de pistas, preguntas en cadena: "Ana  →  Beto"
+            assertTrue("no salió la cadena de preguntas", rule.onAllNodes(hasText("→", substring = true)).fetchSemanticsNodes().size == 5)
+            assertTrue("la partida no terminó", playUntilResult())
+        }
+    }
+
+    @Test fun modoAlcaldeCompleto() {
+        launchAndAddPlayers(4).use {
+            choose("tipo-ALCALDE")
+            rule.onNodeWithText("Repartir palabras").performClick()
+            revealAll(4)
+            rule.onNodeWithTag("ask-timer").assertExists()
+            rule.onNodeWithText("¡La adivinaron!").performClick()
+            rule.onNodeWithText("¿Quién es el Infiltrado?", substring = true, ignoreCase = true).assertExists()
+            // El Alcalde no se puede acusar: hay 3 candidatos
+            val candidates = names.take(4).filter { rule.has(it) }
+            assertTrue("candidatos: $candidates", candidates.size == 3)
+            rule.onNodeWithText(candidates.first()).performClick()
+            rule.onNodeWithText("Acusar").performClick()
+            rule.waitForIdle()
+            assertTrue(rule.has("¡Atraparon al Infiltrado!") || rule.has("¡El Infiltrado se escapó!"))
+            rule.onNodeWithText("Otra ronda").assertExists()
         }
     }
 
