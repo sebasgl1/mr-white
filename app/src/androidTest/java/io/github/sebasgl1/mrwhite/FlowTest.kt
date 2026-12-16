@@ -49,7 +49,10 @@ class FlowTest {
         return sc
     }
 
-    /** Lo que solo debe verse mientras se mantiene presionado. */
+    private fun SemanticsNodeInteractionsProvider.hasPart(text: String) =
+        onAllNodes(hasText(text, substring = true)).fetchSemanticsNodes().isNotEmpty()
+
+    /** Lo que solo debe verse mientras se mantiene presionado (puede ir con emoji delante). */
     private val secretTexts = listOf("Tu palabra es", "Eres Mr. White", "Eres el Alcalde", "Eres el Infiltrado", "No sabes la palabra")
 
     /** Elige un modo de juego (y la ayuda para Mr. White) en la configuración. */
@@ -90,10 +93,10 @@ class FlowTest {
         repeat(count) { i ->
             rule.onNodeWithTag("reveal-box").performTouchInput { down(center) }
             rule.waitForIdle()
-            assertTrue("jugador $i no vio nada", secretTexts.any { rule.has(it) })
+            assertTrue("jugador $i no vio nada", secretTexts.any { rule.hasPart(it) })
             rule.onNodeWithTag("reveal-box").performTouchInput { up() }
             rule.waitForIdle()
-            assertTrue("la palabra quedó a la vista", secretTexts.none { rule.has(it) })
+            assertTrue("la palabra quedó a la vista", secretTexts.none { rule.hasPart(it) })
             val next = if (i + 1 < count) "Listo, pasar al siguiente" else "Listo, empezar"
             rule.onNodeWithText(next).performClick()
         }
