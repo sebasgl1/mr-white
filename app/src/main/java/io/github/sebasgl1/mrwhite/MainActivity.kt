@@ -592,15 +592,19 @@ fun RevealScreen(game: Game, s: Screen.Reveal) {
 fun RevealContent(game: Game, p: Player) {
     when {
         p.role == Role.MR_WHITE -> {
-            Text("🎩", fontSize = if (game.whiteOptions.isEmpty()) 64.sp else 40.sp)
-            Spacer(Modifier.height(8.dp))
-            Text("Eres Mr. White", fontSize = 34.sp, fontWeight = FontWeight.Black, color = WhiteColor, textAlign = TextAlign.Center)
+            // Con la lista de opciones se ahorra espacio para que quepan las 16 palabras
+            if (game.whiteOptions.isEmpty()) {
+                Text("🎩", fontSize = 64.sp)
+                Spacer(Modifier.height(8.dp))
+            }
+            Text(if (game.whiteOptions.isEmpty()) "Eres Mr. White" else "🎩 Eres Mr. White",
+                fontSize = if (game.whiteOptions.isEmpty()) 34.sp else 26.sp, fontWeight = FontWeight.Black, color = WhiteColor, textAlign = TextAlign.Center)
             Spacer(Modifier.height(8.dp))
             when {
                 game.whiteOptions.isNotEmpty() -> {
                     Muted("No tienes palabra, pero es una de estas:", align = TextAlign.Center)
                     Spacer(Modifier.height(10.dp))
-                    WordChips(game.whiteOptions)
+                    WordChips(game.whiteOptions, fontSize = 15)
                 }
                 game.roundHelp == WhiteHelp.CATEGORIA -> {
                     Muted("No tienes palabra. Su categoría es", align = TextAlign.Center)
@@ -642,7 +646,7 @@ fun RevealContent(game: Game, p: Player) {
 /** Palabras en fichas, centradas y acomodándose al ancho. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun WordChips(words: List<String>, selected: String? = null, onPick: ((String) -> Unit)? = null) {
+fun WordChips(words: List<String>, selected: String? = null, fontSize: Int = 17, onPick: ((String) -> Unit)? = null) {
     FlowRow(
         Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
@@ -651,7 +655,7 @@ fun WordChips(words: List<String>, selected: String? = null, onPick: ((String) -
         words.forEach { w ->
             val on = w == selected
             Text(
-                w, fontSize = 17.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Normal,
+                w, fontSize = fontSize.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Normal,
                 color = if (on) Ink else MaterialTheme.colorScheme.onBackground,
                 modifier = Modifier
                     .background(if (on) Gold else MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(12.dp))

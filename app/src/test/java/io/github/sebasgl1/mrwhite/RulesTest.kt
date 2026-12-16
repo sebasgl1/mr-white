@@ -17,7 +17,7 @@ class RulesTest {
         assertEquals(1 to 1, Rules.recommended(6))
         assertEquals(2 to 1, Rules.recommended(8))
         assertEquals(3 to 1, Rules.recommended(10))
-        assertEquals(3 to 2, Rules.recommended(12))
+        assertEquals(4 to 1, Rules.recommended(12))
     }
 
     @Test fun siempreHayMasCivilesQueImpostores() {
@@ -123,10 +123,11 @@ class RulesTest {
 
     @Test fun opcionesParaMrWhite() {
         val rng = Random(2)
-        val otros = listOf("Pizza", "Arroz", "Pan", "pan", "Sopa", "Café", "Taco", "Miel", "Leche", "Queso", "Sal", "Torta")
+        val otros = listOf("Pizza", "Arroz", "Pan", "pan", "Sopa", "Café", "Taco", "Miel", "Leche", "Queso", "Sal", "Torta",
+            "Jugo", "Huevo", "Sushi", "Pollo", "Helado")
         repeat(50) {
             val ops = Rules.whiteOptions("Café", "Té", otros, rng)
-            assertEquals(10, ops.size)
+            assertEquals(16, ops.size)
             assertTrue("Café" in ops && "Té" in ops)
             assertEquals("sin repetidas", ops.size, ops.map { Rules.normalize(it) }.toSet().size)
         }

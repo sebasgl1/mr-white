@@ -28,11 +28,14 @@ enum class WhiteHelp(val label: String, val desc: String) {
 object Rules {
     fun maxImpostors(n: Int): Int = maxOf(1, (n - 1) / 2)
 
-    /** Cantidad sugerida (Undercover, Mr. White) según el número de jugadores. */
+    /**
+     * Cantidad sugerida (Undercover, Mr. White) según el número de jugadores. Máximo un Mr. White: con dos,
+     * cada uno tiene su intento de adivinar y en la simulación de balance ganaban demasiado.
+     */
     fun recommended(n: Int): Pair<Int, Int> {
         if (n < 3) return 1 to 0
         val total = Math.round(n * 0.4).toInt().coerceIn(1, maxImpostors(n))
-        val wanted = if (n >= 12) 2 else if (n >= 5) 1 else 0
+        val wanted = if (n >= 5) 1 else 0
         val mw = wanted.coerceAtMost(total - 1).coerceAtLeast(0)
         return (total - mw) to mw
     }
@@ -112,9 +115,9 @@ object Rules {
 
     /**
      * Ayuda "Opciones" para Mr. White: la palabra de los civiles, la del Undercover (como trampa) y otras de la
-     * misma categoría, revueltas y sin repetidas.
+     * misma categoría, revueltas y sin repetidas. Son 16: con 10, Mr. White ganaba demasiado en la simulación.
      */
-    fun whiteOptions(civil: String, under: String, others: List<String>, rng: Random, size: Int = 10): List<String> {
+    fun whiteOptions(civil: String, under: String, others: List<String>, rng: Random, size: Int = 16): List<String> {
         val seen = mutableSetOf(normalize(civil), normalize(under))
         val fill = others.shuffled(rng).filter { seen.add(normalize(it)) }.take(size - 2)
         return (fill + civil + under).shuffled(rng)
