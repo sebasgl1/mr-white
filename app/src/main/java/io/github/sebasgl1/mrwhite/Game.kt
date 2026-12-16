@@ -63,6 +63,8 @@ class Game(context: Context) {
     var category by mutableStateOf("")
     /** Hora (ms) en que se acaba el temporizador de discusión; 0 = apagado. Vive aquí para no reiniciarse al ir a votar. */
     var timerEnd by mutableStateOf(0L)
+    /** Par de la ronda mientras se reparte; null cuando la ronda ya quedó contada (ver commitRound). */
+    private var pairId: String? = null
 
     init {
         loadScores()
@@ -141,20 +143,19 @@ class Game(context: Context) {
         val pool = poolFor()
         // "used2": ids estables por texto (los de antes eran por posición en la librería)
         val used = prefs.getStringSet("used2", emptySet()) ?: emptySet()
-        var fresh = pool.filter { it.id !in used }
-        var newUsed = used
-        if (fresh.isEmpty()) { fresh = pool; newUsed = used - pool.map { it.id }.toSet() }
+        val last = prefs.getString("lastPair", null)
+        // Si ya salieron todas, se vuelve a empezar, pero sin repetir enseguida el último par
+        val fresh = pool.filter { it.id !in used }.ifEmpty { pool.filter { it.id != last }.ifEmpty { pool } }
         val pair = fresh[rng.nextInt(fresh.size)]
-        prefs.edit().putStringSet("used2", newUsed + pair.id).remove("used").apply()
+        pairId = pair.id
+        prefs.edit().putString("lastPair", pair.id).apply()
 
         // Al azar cuál palabra es la de los civiles, para que no siempre sea la misma
         if (rng.nextBoolean()) { civilWord = pair.a; undercoverWord = pair.b } else { civilWord = pair.b; undercoverWord = pair.a }
         category = pair.categoria
 
         val list = names.toList()
-        val hist = loadHistory()
-        val roles = Rules.assignRoles(list, undercover, white, hist, rng)
-        saveHistory(Rules.pushHistory(hist, list, roles))
+        val roles = Rules.assignRoles(list, undercover, white, loadHistory(), rng)
 
         players.clear()
         list.forEachIndexed { i, n ->
@@ -170,7 +171,27 @@ class Game(context: Context) {
     private fun newOrder() = Rules.clueOrder(players.map { it.role }, players.map { it.alive }, rng)
 
     fun nextReveal(index: Int) {
-        screen = if (index + 1 < players.size) Screen.Reveal(index + 1) else Screen.Discuss
+        if (index + 1 < players.size) {
+            screen = Screen.Reveal(index + 1)
+        } else {
+            commitRound()
+            screen = Screen.Discuss
+        }
+    }
+
+    /**
+     * Cuando todos ya vieron su palabra, la ronda cuenta: el par queda usado y los roles pasan al historial
+     * del reparto justo. Si se sale antes de terminar de repartir, la ronda no cuenta.
+     */
+    private fun commitRound() {
+        val id = pairId ?: return
+        pairId = null
+        val used = prefs.getStringSet("used2", emptySet()) ?: emptySet()
+        val pool = poolFor().map { it.id }.toSet()
+        // Si este par salió porque ya se habían usado todas, se empieza la cuenta de nuevo
+        val base = if (id in used && pool.isNotEmpty() && used.containsAll(pool)) used - pool else used
+        prefs.edit().putStringSet("used2", base + id).remove("used").apply()
+        saveHistory(Rules.pushHistory(loadHistory(), players.map { it.name }, players.map { it.role }))
     }
 
     fun eliminate(index: Int) {
@@ -193,6 +214,7 @@ class Game(context: Context) {
     }
 
     private fun finish(w: Winner, whiteIndex: Int = -1) {
+        timerEnd = 0L
         val pts = Rules.points(w, players.map { it.role }, players.map { it.alive }, whiteIndex)
         val gained = mutableMapOf<String, Int>()
         players.forEachIndexed { i, p ->
@@ -249,6 +271,7 @@ class Game(context: Context) {
         order.forEach { ord.put(it) }
         o.put("players", ps).put("order", ord)
         o.put("round", round).put("civil", civilWord).put("under", undercoverWord).put("cat", category)
+        pairId?.let { o.put("pair", it) }
         when (s) {
             is Screen.Reveal -> o.put("screen", "reveal").put("index", s.index)
             is Screen.Discuss -> o.put("screen", "discuss")
@@ -305,6 +328,7 @@ class Game(context: Context) {
             civilWord = o.getString("civil")
             undercoverWord = o.getString("under")
             category = o.getString("cat")
+            pairId = if (scr is Screen.Reveal) o.optString("pair").ifEmpty { null } else null
             screen = scr
         } catch (e: Exception) {
             prefs.edit().remove("state").apply()

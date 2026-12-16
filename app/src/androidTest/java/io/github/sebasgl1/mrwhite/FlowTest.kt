@@ -3,6 +3,7 @@ package io.github.sebasgl1.mrwhite
 import android.content.Context
 import androidx.compose.ui.test.SemanticsNodeInteractionsProvider
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -89,6 +90,11 @@ class FlowTest {
             }
             assertTrue("la partida no terminó", done)
             rule.onNodeWithText("Puntaje acumulado", substring = true, ignoreCase = true).assertExists()
+            // Reiniciar puntajes pide confirmación
+            rule.onNodeWithText("Reiniciar").performScrollTo().performClick()
+            rule.onNodeWithText("¿Reiniciar puntajes?").assertExists()
+            rule.onNodeWithText("Cancelar").performClick()
+            rule.onNodeWithText("¿Reiniciar puntajes?").assertDoesNotExist()
             // Otra ronda vuelve a repartir
             rule.onNodeWithText("Otra ronda").performClick()
             rule.onNodeWithTag("reveal-box").assertExists()

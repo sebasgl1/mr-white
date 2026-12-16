@@ -140,6 +140,21 @@ fun buzz(ctx: Context) {
     }
 }
 
+/** Avisa cuando se acaba el tiempo de discusión, esté en la pantalla que esté (por ejemplo votando). */
+@Composable
+fun TimerAlarm(game: Game) {
+    val ctx = LocalContext.current
+    val end = game.timerEnd
+    LaunchedEffect(end) {
+        if (end <= 0) return@LaunchedEffect
+        delay((end - System.currentTimeMillis()).coerceAtLeast(0))
+        if (game.timerEnd == end) {
+            game.timerEnd = 0L
+            buzz(ctx)
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 val StableInsets: WindowInsets
     @Composable get() = WindowInsets.systemBarsIgnoringVisibility
@@ -152,6 +167,7 @@ fun App(game: Game) {
     val s = game.screen
     val inGame = s !is Screen.Home && s !is Screen.HowTo && s !is Screen.Setup && s !is Screen.Result
     GameMode(active = s !is Screen.Home && s !is Screen.HowTo && s !is Screen.Setup)
+    TimerAlarm(game)
 
     BackHandler(enabled = s !is Screen.Home) {
         when {
@@ -192,7 +208,7 @@ fun App(game: Game) {
             onDismissRequest = { askQuit = false },
             title = { Text("¿Salir de la partida?") },
             text = { Text("Se pierde la ronda actual. Los puntajes se mantienen.") },
-            confirmButton = { TextButton(onClick = { askQuit = false; game.screen = Screen.Setup }) { Text("Salir") } },
+            confirmButton = { TextButton(onClick = { askQuit = false; game.timerEnd = 0L; game.screen = Screen.Setup }) { Text("Salir") } },
             dismissButton = { TextButton(onClick = { askQuit = false }) { Text("Seguir jugando") } },
         )
     }
@@ -569,17 +585,13 @@ fun DiscussScreen(game: Game) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DiscussionTimer(game: Game) {
-    val ctx = LocalContext.current
     var now by remember { mutableStateOf(System.currentTimeMillis()) }
     val end = game.timerEnd
+    // Solo refresca lo que se ve; el aviso al terminar lo da TimerAlarm
     LaunchedEffect(end) {
         while (end > 0) {
             now = System.currentTimeMillis()
-            if (now >= end) {
-                game.timerEnd = 0L
-                buzz(ctx)
-                break
-            }
+            if (now >= end) break
             delay(250)
         }
     }
@@ -707,6 +719,16 @@ fun ResultScreen(game: Game, s: Screen.Result) {
         Winner.IMPOSTORES -> Triple("🕵️", "¡Ganan los impostores!", UndercoverColor)
         Winner.MR_WHITE -> Triple("🎩", "¡Mr. White adivinó!", WhiteColor)
     }
+    var askReset by remember { mutableStateOf(false) }
+    if (askReset) {
+        AlertDialog(
+            onDismissRequest = { askReset = false },
+            title = { Text("¿Reiniciar puntajes?") },
+            text = { Text("Todos los jugadores vuelven a 0. No se puede deshacer.") },
+            confirmButton = { TextButton(onClick = { askReset = false; game.resetScores() }) { Text("Poner en 0") } },
+            dismissButton = { TextButton(onClick = { askReset = false }) { Text("Cancelar") } },
+        )
+    }
     Page(bottom = {
         BigButton("Otra ronda") { game.startOrSetup() }
         Spacer(Modifier.height(10.dp))
@@ -738,7 +760,7 @@ fun ResultScreen(game: Game, s: Screen.Result) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             SectionTitle("Puntaje acumulado")
             Spacer(Modifier.weight(1f))
-            TextButton(onClick = { game.resetScores() }, modifier = Modifier.padding(top = 10.dp)) { Text("Reiniciar") }
+            TextButton(onClick = { askReset = true }, modifier = Modifier.padding(top = 10.dp)) { Text("Reiniciar") }
         }
         game.scores.entries.filter { it.key in game.names }.sortedByDescending { it.value }.forEachIndexed { i, (n, v) ->
             Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {

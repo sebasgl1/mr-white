@@ -10,6 +10,9 @@ import java.io.File
 class WordsTest {
     private val words = JSONArray(File("src/main/assets/palabras.json").readText(Charsets.UTF_8))
 
+    /** Igual que compara el juego (sin tildes, mayúsculas ni signos), pero lo de los paréntesis sí cuenta: "Vaca" ≠ "Vaca (recolecta)". */
+    private fun key(s: String) = Rules.normalize(s.replace("(", " ").replace(")", " "))
+
     @Test fun hayPalabrasEnAmbosModos() {
         val modos = (0 until words.length()).map { words.getJSONObject(it).getString("modo") }
         assertTrue(modos.count { it == "General" } > 100)
@@ -23,7 +26,7 @@ class WordsTest {
             val a = o.getString("civil").trim(); val b = o.getString("undercover").trim()
             assertTrue("par $i vacío", a.isNotEmpty() && b.isNotEmpty())
             assertTrue("par $i con palabras iguales", !Rules.sameWord(a, b))
-            all.add(a.lowercase()); all.add(b.lowercase())
+            all.add(key(a)); all.add(key(b))
         }
         val ids = (0 until words.length()).map { words.getJSONObject(it).let { o -> Rules.pairId(o.getString("civil"), o.getString("undercover")) } }
         assertEquals("ids repetidos", ids.size, ids.toSet().size)
