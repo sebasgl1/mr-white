@@ -11,12 +11,12 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.security.SecureRandom
 
-data class WordPair(
+/** Grupo de 3 o 4 palabras parecidas; en cada ronda se usan dos al azar. */
+data class WordGroup(
     val id: String,
     val modo: String,
     val categoria: String,
-    val a: String,
-    val b: String,
+    val words: List<String>,
     val picante: Boolean,
 )
 
@@ -42,7 +42,7 @@ val MODOS = listOf("Todo", "General", "Colombiano")
 
 class Game(context: Context) {
     private val prefs = context.getSharedPreferences("mrwhite", Context.MODE_PRIVATE)
-    private val allWords: List<WordPair> = loadWords(context)
+    private val allWords: List<WordGroup> = loadWords(context)
     private val rng = SecureRandom()
 
     // Configuración (se guarda entre sesiones)
@@ -54,6 +54,8 @@ class Game(context: Context) {
     var modo by mutableStateOf(prefs.getString("modo", "Todo") ?: "Todo")
     var picante by mutableStateOf(prefs.getBoolean("picante", false))
     var bigText by mutableStateOf(prefs.getBoolean("bigText", false))
+    var look by mutableStateOf(enumPref("look", Look.EXPEDIENTE))
+    var sonido by mutableStateOf(prefs.getBoolean("sonido", true))
     var tipo by mutableStateOf(enumPref("tipo", GameType.CLASICO))
     var ayuda by mutableStateOf(enumPref("ayuda", WhiteHelp.NADA))
 
@@ -68,13 +70,24 @@ class Game(context: Context) {
     var category by mutableStateOf("")
     /** Hora (ms) en que se acaba el temporizador de discusión; 0 = apagado. Vive aquí para no reiniciarse al ir a votar. */
     var timerEnd by mutableStateOf(0L)
-    /** Par de la ronda mientras se reparte; null cuando la ronda ya quedó contada (ver commitRound). */
+    /** Tiempo (ms) que queda con el temporizador en pausa; con el que arranca al darle play. */
+    var timerLeft by mutableStateOf(DISCUSS_MS)
+    /** Votos por jugador, y el orden en que se anotaron para poder deshacer (-1 = no votó). */
+    val votes = mutableStateListOf<Int>()
+    val voteLog = mutableStateListOf<Int>()
+    /** Empatados entre los que se desempata; vacío en la votación normal. */
+    var tied by mutableStateOf(listOf<Int>())
+    /** Grupo de palabras de la ronda mientras se reparte; null cuando la ronda ya quedó contada (ver commitRound). */
     private var pairId: String? = null
     /** Modo y ayuda de la partida en curso (la configuración puede cambiar después). */
     var roundType by mutableStateOf(GameType.CLASICO)
     var roundHelp by mutableStateOf(WhiteHelp.NADA)
     /** Lista de opciones que ve Mr. White con la ayuda "Opciones"; vacía si no aplica. */
     var whiteOptions by mutableStateOf(listOf<String>())
+
+    /** Rondas jugadas en este celular: numera los casos en la carátula. */
+    var casesPlayed by mutableIntStateOf(prefs.getInt("cases", 0))
+        private set
 
     init {
         loadScores()
@@ -135,10 +148,11 @@ class Game(context: Context) {
             .putInt("uc", undercover).putInt("mw", white)
             .putString("modo", modo).putBoolean("picante", picante).putBoolean("bigText", bigText)
             .putString("tipo", tipo.name).putString("ayuda", ayuda.name)
+            .putString("look", look.name).putBoolean("sonido", sonido)
             .apply()
     }
 
-    private fun poolFor(): List<WordPair> = allWords.filter {
+    private fun poolFor(): List<WordGroup> = allWords.filter {
         (modo == "Todo" || it.modo == modo) && (picante || !it.picante)
     }
 
@@ -151,7 +165,7 @@ class Game(context: Context) {
 
     fun start() {
         if (setupError() != null) return
-        timerEnd = 0L
+        stopTimer()
         saveConfig()
         val pool = poolFor()
         // "used2": ids estables por texto (los de antes eran por posición en la librería)
@@ -167,8 +181,9 @@ class Game(context: Context) {
         roundHelp = ayuda
         val mayor = roundType == GameType.ALCALDE
 
-        // Al azar cuál palabra es la de los civiles, para que no siempre sea la misma
-        if (rng.nextBoolean()) { civilWord = pair.a; undercoverWord = pair.b } else { civilWord = pair.b; undercoverWord = pair.a }
+        // Dos palabras al azar del grupo: aunque el grupo se repita, no se sabe cuál es la otra palabra
+        val (civil, under) = Rules.pickWords(pair.words, (prefs.getString("w:" + pair.id, "") ?: "").split("|").toSet(), rng)
+        civilWord = civil; undercoverWord = under
         if (mayor) undercoverWord = ""
         category = pair.categoria
 
@@ -191,7 +206,7 @@ class Game(context: Context) {
         }
         whiteOptions = if (!mayor && roundHelp == WhiteHelp.OPCIONES && Role.MR_WHITE in roles) {
             val sameCategory = allWords.filter { it.categoria == pair.categoria && it.id != pair.id && (picante || !it.picante) }
-            Rules.whiteOptions(civilWord, undercoverWord, sameCategory.flatMap { listOf(it.a, it.b) }, rng)
+            Rules.whiteOptions(civilWord, undercoverWord, sameCategory.flatMap { it.words }, rng)
         } else emptyList()
         list.forEach { if (it !in scores) scores[it] = 0 }
         round = 1
@@ -238,6 +253,7 @@ class Game(context: Context) {
 
     /** Se acabó el temporizador (ya sonó). En el modo alcalde, si nadie adivinó, pierden todos. */
     fun onTimerEnd() {
+        timerLeft = DISCUSS_MS
         if (screen == Screen.Ask) finish(Winner.TIEMPO)
     }
 
@@ -252,7 +268,9 @@ class Game(context: Context) {
         val pool = poolFor().map { it.id }.toSet()
         // Si este par salió porque ya se habían usado todas, se empieza la cuenta de nuevo
         val base = if (id in used && pool.isNotEmpty() && used.containsAll(pool)) used - pool else used
-        prefs.edit().putStringSet("used2", base + id).remove("used").apply()
+        prefs.edit().putStringSet("used2", base + id).remove("used")
+            .apply { if (undercoverWord.isNotEmpty()) putString("w:$id", "$civilWord|$undercoverWord") }
+            .apply()
         if (roundType == GameType.ALCALDE) {
             prefs.edit()
                 .putString("lastMayor", players.firstOrNull { it.role == Role.ALCALDE }?.name)
@@ -261,6 +279,64 @@ class Game(context: Context) {
         } else {
             saveHistory(Rules.pushHistory(loadHistory(), players.map { it.name }, players.map { it.role }))
         }
+    }
+
+    // ---------- Temporizador de discusión ----------
+
+    fun stopTimer() {
+        timerEnd = 0L; timerLeft = DISCUSS_MS
+    }
+
+    fun toggleTimer() {
+        val now = System.currentTimeMillis()
+        if (timerEnd > 0) { timerLeft = (timerEnd - now).coerceAtLeast(1000L); timerEnd = 0L } else timerEnd = now + timerLeft
+    }
+
+    fun addTime(ms: Long) {
+        val now = System.currentTimeMillis()
+        if (timerEnd > 0) timerEnd = (timerEnd + ms).coerceIn(now + 5_000L, now + MAX_MS)
+        else timerLeft = (timerLeft + ms).coerceIn(30_000L, MAX_MS)
+    }
+
+    // ---------- Votación ----------
+
+    private fun clearVotes() {
+        votes.clear(); players.forEach { _ -> votes.add(0) }
+        voteLog.clear()
+    }
+
+    fun startVote() {
+        tied = emptyList(); clearVotes(); screen = Screen.Vote
+    }
+
+    val candidates get() = tied.ifEmpty { players.indices.filter { players[it].alive } }
+    val voters get() = Rules.voters(players.count { it.alive }, tied.size)
+    val votesMissing get() = (voters - voteLog.size).coerceAtLeast(0)
+    val leaders get() = Rules.leaders(votes.toList())
+
+    /** Un voto para [index], o -1 si alguien no votó. */
+    fun vote(index: Int) {
+        if (votesMissing == 0 || (index >= 0 && index !in candidates)) return
+        if (index >= 0) votes[index] = votes[index] + 1
+        voteLog.add(index)
+    }
+
+    fun undoVote() {
+        if (voteLog.isEmpty()) return
+        val i = voteLog.removeAt(voteLog.size - 1)
+        if (i >= 0) votes[i] = votes[i] - 1
+    }
+
+    /** Los empatados dan otra pista y los demás vuelven a votar, solo entre ellos. */
+    fun breakTie() {
+        tied = leaders; clearVotes()
+    }
+
+    /** Nadie sale: sigue otra ronda de pistas con los mismos jugadores. */
+    fun nobodyOut() = nextClues()
+
+    private fun nextClues() {
+        round++; order = newOrder(); stopTimer(); screen = Screen.Discuss
     }
 
     fun eliminate(index: Int) {
@@ -279,7 +355,7 @@ class Game(context: Context) {
     fun continueAfterElimination() {
         val w = Rules.winner(players.map { it.role }, players.map { it.alive })
         if (w != null) finish(w)
-        else { round++; order = newOrder(); timerEnd = 0L; screen = Screen.Discuss }
+        else nextClues()
     }
 
     private fun finish(w: Winner, whiteIndex: Int = -1) {
@@ -290,6 +366,8 @@ class Game(context: Context) {
             gained[p.name] = pts[i]
             scores[p.name] = (scores[p.name] ?: 0) + pts[i]
         }
+        casesPlayed++
+        prefs.edit().putInt("cases", casesPlayed).apply()
         saveScores()
         screen = Screen.Result(w, gained)
     }
@@ -411,6 +489,7 @@ class Game(context: Context) {
             val now = System.currentTimeMillis()
             val timer = o.optLong("timer", 0L)
             timerEnd = if (timer > now) timer else if (scr == Screen.Ask) now else 0L
+            clearVotes()
             screen = scr
         } catch (e: Exception) {
             prefs.edit().remove("state").apply()
@@ -422,20 +501,23 @@ class Game(context: Context) {
 
     companion object {
         const val RESUME_MS = 6 * 60 * 60 * 1000L
+        const val DISCUSS_MS = 2 * 60 * 1000L
+        const val MAX_MS = 15 * 60 * 1000L
         /** Tiempo para adivinar la palabra en el modo alcalde. */
         const val MAYOR_MS = 4 * 60 * 1000L
 
-        private fun loadWords(context: Context): List<WordPair> {
+        private fun loadWords(context: Context): List<WordGroup> {
             val text = context.assets.open("palabras.json").bufferedReader(Charsets.UTF_8).use { it.readText() }
             val arr = JSONArray(text)
             return (0 until arr.length()).map { i ->
                 val o = arr.getJSONObject(i)
-                WordPair(
-                    id = Rules.pairId(o.getString("civil"), o.getString("undercover")),
+                val w = o.getJSONArray("palabras").let { a -> (0 until a.length()).map { a.getString(it) } }
+                WordGroup(
+                    // Con las dos primeras palabras, igual que en las versiones con parejas fijas: se conserva lo ya jugado
+                    id = Rules.pairId(w[0], w[1]),
                     modo = o.getString("modo"),
                     categoria = o.getString("categoria"),
-                    a = o.getString("civil"),
-                    b = o.getString("undercover"),
+                    words = w,
                     picante = o.optBoolean("picante", false),
                 )
             }

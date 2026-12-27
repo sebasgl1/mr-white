@@ -63,6 +63,7 @@ fun UpdateButton(modifier: Modifier = Modifier) {
     val s = st
     if (s == Upd.Idle) return
     val busy = s == Upd.Checking || s is Upd.Downloading
+    OnPaper {
     AlertDialog(
         onDismissRequest = { if (!busy) st = Upd.Idle },
         title = {
@@ -127,4 +128,5 @@ fun UpdateButton(modifier: Modifier = Modifier) {
             if (s is Upd.Available || s is Upd.Ready) TextButton(onClick = { st = Upd.Idle }) { Text("Ahora no") }
         },
     )
+    }
 }

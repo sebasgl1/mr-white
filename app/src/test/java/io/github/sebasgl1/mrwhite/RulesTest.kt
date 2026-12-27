@@ -160,4 +160,27 @@ class RulesTest {
         assertFalse(Rules.sameWord("", "Playa"))
         assertFalse(Rules.sameWord("  ", "Playa"))
     }
+
+    @Test fun votosYEmpates() {
+        assertEquals(5, Rules.voters(5, 0))
+        assertEquals("en el desempate votan los demás", 3, Rules.voters(5, 2))
+        assertEquals("si empataron todos, votan todos", 3, Rules.voters(3, 3))
+        assertEquals(listOf(1), Rules.leaders(listOf(1, 3, 0)))
+        assertEquals(listOf(1, 2), Rules.leaders(listOf(0, 2, 2, 1)))
+        assertEquals(emptyList<Int>(), Rules.leaders(listOf(0, 0, 0)))
+    }
+
+    @Test fun elGrupoVariaYNoRepiteLasMismasDos() {
+        val rng = Random(4)
+        val grupo = listOf("Pizza", "Hamburguesa", "Lasaña", "Sánduche")
+        val vistas = mutableSetOf<Pair<String, String>>()
+        var last = emptySet<String>()
+        repeat(500) {
+            val p = Rules.pickWords(grupo, last, rng)
+            assertTrue(p.first != p.second)
+            last = setOf(p.first, p.second).also { assertTrue(it != last) }
+            vistas.add(p)
+        }
+        assertEquals("salen todas las combinaciones", 12, vistas.size)
+    }
 }

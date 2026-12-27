@@ -6,7 +6,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 
-/** Revisa la librería de palabras: sin vacíos y sin que una palabra aparezca en dos pares. */
+/** Revisa la librería de palabras: sin vacíos y sin que una palabra aparezca en dos grupos. */
 class WordsTest {
     private val words = JSONArray(File("src/main/assets/palabras.json").readText(Charsets.UTF_8))
 
@@ -19,18 +19,25 @@ class WordsTest {
         assertTrue(modos.count { it == "Colombiano" } > 50)
     }
 
-    @Test fun ningunaPalabraSeRepiteEntrePares() {
-        val all = mutableListOf<String>()
+    private fun group(i: Int) = words.getJSONObject(i).getJSONArray("palabras").let { a -> (0 until a.length()).map { a.getString(it).trim() } }
+
+    @Test fun cadaGrupoTieneTresOCuatroPalabrasDistintas() {
         for (i in 0 until words.length()) {
-            val o = words.getJSONObject(i)
-            val a = o.getString("civil").trim(); val b = o.getString("undercover").trim()
-            assertTrue("par $i vacío", a.isNotEmpty() && b.isNotEmpty())
-            assertTrue("par $i con palabras iguales", !Rules.sameWord(a, b))
-            all.add(key(a)); all.add(key(b))
+            val g = group(i)
+            assertTrue("grupo $i: $g", g.size in 3..4 && g.none { it.isEmpty() })
+            for (a in g.indices) for (b in 0 until a) assertTrue("grupo $i con palabras iguales: $g", !Rules.sameWord(g[a], g[b]))
         }
-        val ids = (0 until words.length()).map { words.getJSONObject(it).let { o -> Rules.pairId(o.getString("civil"), o.getString("undercover")) } }
-        assertEquals("ids repetidos", ids.size, ids.toSet().size)
+    }
+
+    @Test fun ningunaPalabraSeRepiteEntreGrupos() {
+        val all = (0 until words.length()).flatMap { group(it) }.map { key(it) }
         val dup = all.groupingBy { it }.eachCount().filter { it.value > 1 }.keys
         assertEquals("palabras repetidas: $dup", 0, dup.size)
+        val ids = (0 until words.length()).map { group(it).let { g -> Rules.pairId(g[0], g[1]) } }
+        assertEquals("ids repetidos", ids.size, ids.toSet().size)
+    }
+
+    @Test fun hayGroserias() {
+        assertTrue((0 until words.length()).count { words.getJSONObject(it).getBoolean("picante") } >= 40)
     }
 }

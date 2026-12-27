@@ -123,6 +123,25 @@ object Rules {
         return (fill + civil + under).shuffled(rng)
     }
 
+    /** Cuántos votan: todos los vivos. En el desempate votan solo los que no están empatados (si queda alguno). */
+    fun voters(alive: Int, tied: Int): Int = if (tied in 1 until alive) alive - tied else alive
+
+    /** Los más votados: uno solo sale; varios son empate; vacío si todos votaron en blanco. */
+    fun leaders(votes: List<Int>): List<Int> {
+        val max = votes.maxOrNull() ?: 0
+        return if (max <= 0) emptyList() else votes.indices.filter { votes[it] == max }
+    }
+
+    /**
+     * Elige dos palabras distintas de un grupo: la de los civiles y la del Undercover. Si el grupo tiene tres o
+     * más, nunca repite las mismas dos de la última vez ([last], sin importar el orden).
+     */
+    fun pickWords(words: List<String>, last: Set<String>, rng: Random): Pair<String, String> {
+        val pairs = words.indices.flatMap { i -> words.indices.filter { it != i }.map { words[i] to words[it] } }
+        val fresh = pairs.filter { setOf(it.first, it.second) != last }.ifEmpty { pairs }
+        return fresh[rng.nextInt(fresh.size)]
+    }
+
     /** Quién gana tras una eliminación, o null si el juego sigue. */
     fun winner(roles: List<Role>, alive: List<Boolean>): Winner? {
         val impostors = roles.indices.count { alive[it] && roles[it] != Role.CIVIL }

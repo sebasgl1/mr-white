@@ -2,7 +2,7 @@ name: Compilar APK
 
 on:
   push:
-    branches: [main]
+    branches: [main, prueba]   # prueba: compila y deja capturas, sin publicar
   workflow_dispatch:
 
 permissions:
@@ -58,7 +58,16 @@ jobs:
             if grep -qE "CRASH: io.github.sebasgl1.mrwhite|ANR in io.github.sebasgl1.mrwhite" monkey.txt || grep -q "Process: io.github.sebasgl1.mrwhite" crash.txt; then cat monkey.txt crash.txt; exit 1; fi
             echo "Sin cierres de la app"
 
+      - name: Guardar capturas en la rama capturas
+        if: always() && github.ref_name == 'prueba'
+        run: |
+          mkdir -p /tmp/c && find app/build/outputs/connected_android_test_additional_output -name '*.jpg' -exec cp {} /tmp/c/ \; || true
+          ls /tmp/c && cd /tmp/c && git init -q -b capturas && git add . \
+            && git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "Capturas [skip ci]" \
+            && git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" capturas
+
       - name: Preparar APK para descargar
+        if: github.ref_name == 'main'
         run: |
           VERSION=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
@@ -67,6 +76,7 @@ jobs:
           python3 .github/scripts/make_update.py
 
       - uses: softprops/action-gh-release@v2
+        if: github.ref_name == 'main'
         with:
           tag_name: v${{ env.VERSION }}
           name: Mr. White ${{ env.VERSION }}

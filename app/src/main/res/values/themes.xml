@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="fondo">#FF101114</color>
-    <color name="icono_fondo">#FF15171C</color>
+    <color name="fondo">#FF1B302A</color>
+    <color name="icono_fondo">#FFB98A4E</color>
     <style name="Theme.MrWhite" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/fondo</item>
         <item name="android:statusBarColor">@color/fondo</item>
