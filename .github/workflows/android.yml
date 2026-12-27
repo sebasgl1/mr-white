@@ -13,6 +13,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0   # para armar la lista de novedades desde la versión anterior
 
       - uses: actions/setup-java@v5
         with:
@@ -62,11 +64,14 @@ jobs:
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
           cp app/build/outputs/apk/release/app-release.apk mr-white.apk
           ls -la mr-white.apk
+          python3 .github/scripts/make_update.py
 
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ env.VERSION }}
           name: Mr. White ${{ env.VERSION }}
           target_commitish: ${{ github.sha }}
-          files: mr-white.apk
+          files: |
+            mr-white.apk
+            update.json
           make_latest: true

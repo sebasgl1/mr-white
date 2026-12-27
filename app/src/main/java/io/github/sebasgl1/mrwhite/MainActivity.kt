@@ -295,6 +295,7 @@ fun HomeScreen(game: Game) {
         BigButton("Jugar") { game.screen = Screen.Setup }
         Spacer(Modifier.height(10.dp))
         GhostButton("Cómo jugar") { game.screen = Screen.HowTo }
+        UpdateButton(Modifier.align(Alignment.CenterHorizontally).padding(top = 4.dp))
     }) {
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
             Text("🎩", fontSize = 84.sp)

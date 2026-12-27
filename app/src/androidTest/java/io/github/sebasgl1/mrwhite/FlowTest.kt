@@ -176,4 +176,16 @@ class FlowTest {
             rule.onNodeWithText("Repartir palabras").assertExists()
         }
     }
+
+    /** El botón abre el diálogo y se puede cerrar, haya o no internet y versión nueva. */
+    @Test
+    fun buscarActualizacion() {
+        ActivityScenario.launch(MainActivity::class.java).use {
+            rule.onNodeWithTag("update-check").performClick()
+            rule.waitUntil(60_000) { rule.has("Cerrar") || rule.has("Ahora no") }
+            rule.onNodeWithText(if (rule.has("Cerrar")) "Cerrar" else "Ahora no").performClick()
+            rule.waitForIdle()
+            assertTrue(rule.has("Jugar"))
+        }
+    }
 }

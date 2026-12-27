@@ -7,6 +7,7 @@ Versión en español del juego de deducción social Mr. White / Undercover, para
 - Orden de pistas al azar (Mr. White nunca empieza), votación, adivinanza de Mr. White y puntajes
 - Modos de juego: **Clásico**, **Preguntas** (preguntas en cadena en vez de pistas) y **Alcalde** (adivinar la palabra con preguntas de sí o no y descubrir al Infiltrado)
 - Ayuda opcional para Mr. White: categoría o lista de opciones
+- Botón **Buscar actualización** en el inicio: descarga e instala la última versión publicada (es lo único que usa internet)
 
 Las palabras están en `app/src/main/assets/palabras.json`.
 
