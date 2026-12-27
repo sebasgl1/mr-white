@@ -142,6 +142,12 @@ object Rules {
         return fresh[rng.nextInt(fresh.size)]
     }
 
+    /**
+     * Orden de las fotos en el resultado: el último al que pillaron va adelante y al final los que nadie descubrió.
+     * [out] = turno en que salió cada uno (0 = no salió). Devuelve posiciones de la lista.
+     */
+    fun photoOrder(out: List<Int>): List<Int> = out.indices.sortedByDescending { out[it] }
+
     /** Quién gana tras una eliminación, o null si el juego sigue. */
     fun winner(roles: List<Role>, alive: List<Boolean>): Winner? {
         val impostors = roles.indices.count { alive[it] && roles[it] != Role.CIVIL }

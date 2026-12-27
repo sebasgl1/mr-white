@@ -20,7 +20,8 @@ data class WordGroup(
     val picante: Boolean,
 )
 
-data class Player(val name: String, val role: Role, val word: String?, val alive: Boolean = true)
+/** [out] = en qué turno lo eliminaron; 0 si no ha salido. */
+data class Player(val name: String, val role: Role, val word: String?, val alive: Boolean = true, val out: Int = 0)
 
 sealed class Screen {
     data object Home : Screen()
@@ -340,7 +341,7 @@ class Game(context: Context) {
     }
 
     fun eliminate(index: Int) {
-        players[index] = players[index].copy(alive = false)
+        players[index] = players[index].copy(alive = false, out = players.maxOf { it.out } + 1)
         screen = if (players[index].role == Role.MR_WHITE) Screen.WhiteGuess(index) else Screen.Eliminated(index)
     }
 
@@ -412,7 +413,7 @@ class Game(context: Context) {
         o.put("t", System.currentTimeMillis())
         val ps = JSONArray()
         players.forEach { p ->
-            ps.put(JSONObject().put("n", p.name).put("r", p.role.name).put("w", p.word ?: "").put("a", p.alive))
+            ps.put(JSONObject().put("n", p.name).put("r", p.role.name).put("w", p.word ?: "").put("a", p.alive).put("o", p.out))
         }
         val ord = JSONArray()
         order.forEach { ord.put(it) }
@@ -453,7 +454,7 @@ class Game(context: Context) {
             val list = (0 until ps.length()).map { i ->
                 val p = ps.getJSONObject(i)
                 val role = Role.valueOf(p.getString("r"))
-                Player(p.getString("n"), role, p.getString("w").ifEmpty { null }, p.getBoolean("a"))
+                Player(p.getString("n"), role, p.getString("w").ifEmpty { null }, p.getBoolean("a"), p.optInt("o", 0))
             }
             if (list.isEmpty()) return
             val ord = o.getJSONArray("order")

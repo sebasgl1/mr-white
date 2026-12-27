@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.res.Resources
 import android.graphics.BitmapFactory
 import androidx.annotation.DrawableRes
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -43,7 +45,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -62,6 +67,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role as UiRole
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -74,6 +80,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.roundToInt
 
@@ -109,8 +116,8 @@ fun art(@DrawableRes id: Int): ImageBitmap {
 }
 
 @Composable
-fun Pic(@DrawableRes id: Int, modifier: Modifier = Modifier, desc: String? = null, filter: ColorFilter? = null) {
-    Image(art(id), desc, modifier, contentScale = ContentScale.FillBounds, colorFilter = filter)
+fun Pic(@DrawableRes id: Int, modifier: Modifier = Modifier, desc: String? = null, alpha: Float = 1f) {
+    Image(art(id), desc, modifier, contentScale = ContentScale.FillBounds, alpha = alpha)
 }
 
 /**
@@ -159,17 +166,80 @@ fun portrait(r: Role): Int = when (r) {
 /** Foto instantánea de un personaje; [caption] va escrito en el borde blanco. */
 @Composable
 fun Photo(role: Role, width: Dp, modifier: Modifier = Modifier, angle: Float = -3f, tape: Boolean = false, caption: String? = null) {
-    // La imagen trae margen para la sombra: 520x600 con la foto entre x 36..484
-    Box(modifier.size(width, width * 600f / 520f).graphicsLayer { rotationZ = angle }) {
-        Pic(portrait(role), Modifier.fillMaxSize(), role.label)
-        if (caption != null) {
-            FitLine(Modifier.align(Alignment.BottomCenter).padding(bottom = width * .085f).width(width * .72f)) {
-                Text(caption, fontFamily = Elite, fontSize = (width.value * .12f).sp, color = Color(0xFF2A241C), maxLines = 1)
+    // La imagen mide 520x600 con margen para la sombra; el borde blanco de abajo va de y 492 a 565.
+    // Con nombre, ese borde se alarga (52 más) para que el nombre quepa completo debajo de la foto.
+    val tall = if (caption != null) 652f else 600f
+    val img = art(portrait(role))
+    Box(modifier.size(width, width * (tall / 520f)).graphicsLayer { rotationZ = angle }) {
+        Box(
+            Modifier.fillMaxSize().semantics { contentDescription = role.label }
+                .drawBehind { slices(img, size.width / 520f, 0, 500, 0, 60, Offset.Zero, size.width, size.height) },
+        )
+        if (!caption.isNullOrEmpty()) {
+            Box(
+                Modifier.align(Alignment.BottomCenter).padding(bottom = width * .068f).size(width * .78f, width * .235f),
+                contentAlignment = Alignment.Center,
+            ) {
+                FitLine {
+                    Text(
+                        caption, fontFamily = Elite, fontSize = (width.value * .155f / LocalFontScale()).sp, color = Color(0xFF2A241C), maxLines = 1,
+                        modifier = Modifier.padding(top = width * .025f),
+                    )
+                }
             }
         }
         if (tape) {
             Pic(R.drawable.x_tape, Modifier.align(Alignment.TopCenter).offset(y = -width * .02f).size(width * .4f, width * .126f).graphicsLayer { rotationZ = -3f })
         }
+    }
+}
+
+/**
+ * Fotos apiladas de los impostores, con el nombre en la de adelante. Al tocarlas, la primera sale hacia un lado,
+ * pasa al fondo y queda la siguiente.
+ */
+@Composable
+fun PhotoStack(people: List<Player>, modifier: Modifier = Modifier) {
+    if (people.isEmpty()) return
+    val n = people.size
+    val shown = minOf(n, 3)
+    var first by remember { mutableIntStateOf(0) }
+    val move = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+    val sfx = LocalSfx.current
+    val w = 118.dp
+    Column(
+        modifier.width(144.dp).testTag("fotos").clickable(
+            remember { MutableInteractionSource() }, indication = null, enabled = n > 1, onClickLabel = "Ver la siguiente foto",
+        ) {
+            if (!move.isRunning) scope.launch {
+                sfx.play(Sound.GUARDAR)
+                move.animateTo(1f, tween(260))
+                first = (first + 1) % n
+                move.snapTo(0f)
+            }
+        },
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(Modifier.size(144.dp, 178.dp)) {
+            // De atrás hacia adelante; la del fondo extra aparece mientras sale la primera
+            for (d in (if (n > 1) shown else 0) downTo 0) {
+                val p = people[(first + d) % n]
+                Photo(
+                    p.role, w,
+                    Modifier.graphicsLayer {
+                        val t = move.value
+                        val z = (d - t).coerceAtLeast(0f)
+                        translationX = if (d == 0) -size.width * .9f * t else (14.dp * z).toPx()
+                        translationY = (26.dp - 13.dp * z).toPx()
+                        rotationZ = 5f * z
+                        alpha = if (d == 0) 1f - t else if (d == shown) t else 1f
+                    },
+                    angle = -4f, tape = true, caption = if (d <= 1) p.name else "",
+                )
+            }
+        }
+        if (n > 1) Text("${first + 1} de $n · toca", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -190,10 +260,12 @@ fun Tag(index: Int, name: String, size: Dp, modifier: Modifier = Modifier, dim: 
     if (dossier) {
         val img = art(R.drawable.x_tag)
         val filter = remember(c) { ColorFilter.tint(c, BlendMode.Modulate) }
-        Box(modifier.size(size).alpha(if (dim) .55f else 1f).graphicsLayer { rotationZ = listOf(-3f, 2f, -1f, 3f, -2f)[Math.floorMod(index, 5)] }, contentAlignment = Alignment.Center) {
+        // La transparencia va en cada parte: aplicada a la caja, Android recorta la sombra que se sale
+        val a = if (dim) .55f else 1f
+        Box(modifier.size(size).graphicsLayer { rotationZ = listOf(-3f, 2f, -1f, 3f, -2f)[Math.floorMod(index, 5)] }, contentAlignment = Alignment.Center) {
             // La ficha ocupa 92 de los 132 px de la imagen; el resto es sombra
-            Image(img, null, Modifier.requiredSize(size * (132f / 92f)), contentScale = ContentScale.FillBounds, colorFilter = filter)
-            Text(letter, fontFamily = Elite, fontSize = (size.value * .56f).sp, color = Color(0xFFFFF6E2), modifier = Modifier.padding(top = size * .08f))
+            Image(img, null, Modifier.requiredSize(size * (132f / 92f)), contentScale = ContentScale.FillBounds, alpha = a, colorFilter = filter)
+            Text(letter, fontFamily = Elite, fontSize = (size.value * .56f).sp, color = Color(0xFFFFF6E2).copy(alpha = if (dim) .85f else 1f), modifier = Modifier.padding(top = size * .08f))
         }
     } else {
         Box(modifier.size(size).alpha(if (dim) .5f else 1f).background(c, CircleShape), contentAlignment = Alignment.Center) {
@@ -271,7 +343,7 @@ fun Frame(modifier: Modifier = Modifier, tab: String = "", bottom: (@Composable 
                 tab.uppercase(), fontFamily = Staat, fontSize = (19 * u.value).sp / LocalFontScale(), letterSpacing = 1.5.sp, color = Color(0xFF3A2A17),
                 maxLines = 1, modifier = Modifier.padding(start = u * 34, top = u * 11),
             )
-            Box(Modifier.fillMaxSize().padding(start = u * 24, end = u * 24, top = u * 60, bottom = u * 18).clipToBounds()) {
+            Box(Modifier.fillMaxSize().padding(start = u * 24, end = u * 24, top = u * 60, bottom = u * 28).clipToBounds()) {
                 OnPaper { content() }
             }
         }
@@ -317,16 +389,16 @@ private fun PaperButton(text: String, @DrawableRes id: Int, color: Color, size: 
     val pressed by src.collectIsPressedAsState()
     val sfx = LocalSfx.current
     Box(
-        modifier.fillMaxWidth().height(62.dp).scale(if (pressed) .975f else 1f).alpha(if (enabled) 1f else .45f)
+        modifier.fillMaxWidth().height(62.dp).scale(if (pressed) .975f else 1f)
             .drawBehind {
                 val px = 1.dp.toPx()
-                slices(img, px / 2, 90, 0, 90, 0, Offset(-19 * px, -19 * px), this.size.width + 38 * px, 100 * px)
+                slices(img, px / 2, 90, 0, 90, 0, Offset(-19 * px, -19 * px), this.size.width + 38 * px, 100 * px, if (enabled) 1f else .45f)
             }
             .clickable(src, indication = null, enabled = enabled, role = UiRole.Button) { sfx.play(Sound.TECLA); onClick() }
             .padding(horizontal = 18.dp),
         contentAlignment = Alignment.Center,
     ) {
-        FitLine { Text(text, fontFamily = Elite, fontSize = size, color = color, maxLines = 1, modifier = Modifier.padding(top = 4.dp)) }
+        FitLine { Text(text, fontFamily = Elite, fontSize = size, color = color.copy(alpha = if (enabled) 1f else .6f), maxLines = 1, modifier = Modifier.padding(top = 4.dp)) }
     }
 }
 
@@ -366,11 +438,11 @@ fun Key(@DrawableRes id: Int, desc: String, size: Dp, enabled: Boolean = true, o
     val pressed by src.collectIsPressedAsState()
     val sfx = LocalSfx.current
     Box(
-        Modifier.size(size).scale(if (pressed) .93f else 1f).alpha(if (enabled) 1f else .35f)
+        Modifier.size(size).scale(if (pressed) .93f else 1f)
             .semantics { contentDescription = desc }
             .clickable(src, indication = null, enabled = enabled, role = UiRole.Button) { sfx.play(Sound.TECLA); onClick() },
         contentAlignment = Alignment.Center,
-    ) { Pic(id, Modifier.requiredSize(size * (62f / 45f))) }
+    ) { Pic(id, Modifier.requiredSize(size * (62f / 45f)), alpha = if (enabled) 1f else .35f) }
 }
 
 /** Opción para elegir una entre varias. */

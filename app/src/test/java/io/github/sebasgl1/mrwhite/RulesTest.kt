@@ -183,4 +183,9 @@ class RulesTest {
         }
         assertEquals("salen todas las combinaciones", 12, vistas.size)
     }
+
+    @Test fun fotosConElUltimoQuePillaronAdelante() {
+        assertEquals(listOf(2, 0, 1, 3), Rules.photoOrder(listOf(2, 0, 5, 0)))
+        assertEquals("si no pillaron a nadie, quedan en orden", listOf(0, 1), Rules.photoOrder(listOf(0, 0)))
+    }
 }

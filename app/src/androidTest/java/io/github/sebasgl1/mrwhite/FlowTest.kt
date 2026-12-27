@@ -135,6 +135,13 @@ class FlowTest {
             revealAll(5)
             assertTrue("la partida no terminó", playUntilResult())
             shot("resultado")
+            // Al tocar las fotos pasa a la del siguiente impostor
+            if (rule.hasPart("1 de 2")) {
+                rule.onNodeWithTag("fotos").performClick()
+                rule.waitForIdle()
+                assertTrue(rule.hasPart("2 de 2"))
+                shot("resultado-foto-2")
+            }
             rule.onNodeWithText("Puntaje acumulado", substring = true, ignoreCase = true).assertExists()
             // Reiniciar puntajes pide confirmación
             rule.onNodeWithText("Reiniciar").performScrollTo().performClick()
@@ -210,7 +217,7 @@ class FlowTest {
             rule.onNodeWithText(candidates.first()).performScrollTo().performClick()
             rule.onNodeWithText("Acusar").performClick()
             rule.waitForIdle()
-            assertTrue(rule.has("¡Atraparon al Infiltrado!") || rule.has("¡El Infiltrado se escapó!"))
+            assertTrue(rule.hasPart("Atraparon") || rule.hasPart("escapó"))
             rule.onNodeWithText("Otra ronda").assertExists()
         }
     }

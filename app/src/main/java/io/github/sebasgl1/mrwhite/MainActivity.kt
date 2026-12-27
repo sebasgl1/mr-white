@@ -740,6 +740,11 @@ fun DiscussionTimer(game: Game) {
 
 // ---------- Votación ----------
 
+/** Parte un título en renglones de máximo [max] letras, sin cortar palabras. */
+fun lines(t: String, max: Int): String = t.split(" ").fold("") { acc, w ->
+    if (acc.isEmpty()) w else if (acc.substringAfterLast("\n").length + 1 + w.length <= max) "$acc $w" else "$acc\n$w"
+}
+
 /** "Beto y Caro", "Ana, Beto y Caro". */
 fun joinNames(n: List<String>): String = if (n.size < 2) n.joinToString() else n.dropLast(1).joinToString(", ") + " y " + n.last()
 
@@ -1035,15 +1040,14 @@ fun ResultScreen(game: Game, s: Screen.Result) {
     }) {
         if (dossier) {
             // Fotos de los impostores con cinta, título y sello
-            val bad = done.players.filter { it.role != Role.CIVIL && it.role != Role.ALCALDE }.take(2)
+            val bad = remember {
+                done.players.filter { it.role != Role.CIVIL && it.role != Role.ALCALDE }.let { l -> Rules.photoOrder(l.map { it.out }).map { l[it] } }
+            }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(136.dp, 156.dp)) {
-                    if (bad.size > 1) Photo(bad[1].role, 98.dp, Modifier.offset(x = 40.dp), angle = 6f, caption = bad[1].name)
-                    if (bad.isNotEmpty()) Photo(bad[0].role, 106.dp, Modifier.offset(y = 30.dp), angle = -5f, tape = true, caption = bad[0].name)
-                }
+                PhotoStack(bad)
                 Spacer(Modifier.width(8.dp))
                 Column(Modifier.weight(1f)) {
-                    Title(title, 23)
+                    FitLine(center = false) { Title(lines(title, 14), 22) }
                     val solved = s.winner == Winner.CIVILES || s.winner == Winner.PUEBLO
                     Stamp(if (solved) R.drawable.x_s_cerr else R.drawable.x_s_sin, 138.dp, Modifier.padding(top = 10.dp), desc = if (solved) "Caso cerrado" else "Sin resolver")
                 }
