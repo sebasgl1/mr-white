@@ -657,7 +657,7 @@ fun WordChips(words: List<String>, selected: String? = null, fontSize: Int = 17,
 fun DiscussScreen(game: Game) {
     Page(tab = "Ronda ${game.round}", bottom = { BigButton("Ir a votar") { game.startVote() } }) {
         val questions = game.roundType == GameType.PREGUNTAS
-        Title(if (!dossier) "Ronda ${game.round}" else if (questions) "Careo" else "Interrogatorio")
+        FitLine(center = false) { Title(if (!dossier) "Ronda ${game.round}" else if (questions) "Careo" else "Interrogatorio") }
         Spacer(Modifier.height(4.dp))
         Muted(
             if (questions) "Cada uno le hace una pregunta sobre su palabra al que le sigue. Respuestas cortas y sin decir la palabra:"
