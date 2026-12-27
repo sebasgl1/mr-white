@@ -929,8 +929,19 @@ fun HuntScreen(game: Game) {
 
 // ---------- Resultado ----------
 
+private class RoundSummary(game: Game) {
+    val roundType = game.roundType
+    val civilWord = game.civilWord
+    val undercoverWord = game.undercoverWord
+    val category = game.category
+    val players = game.players.toList()
+}
+
 @Composable
 fun ResultScreen(game: Game, s: Screen.Result) {
+    // Copia fija de la ronda que terminó: al tocar "Otra ronda" la siguiente se carga mientras esta pantalla
+    // aún se desvanece, y sin la copia alcanzarían a verse las palabras y los roles nuevos
+    val done = remember { RoundSummary(game) }
     val (emoji, title, color) = when (s.winner) {
         Winner.CIVILES -> Triple("🎉", "¡Ganan los civiles!", CivilColor)
         Winner.IMPOSTORES -> Triple("🕵️", "¡Ganan los impostores!", UndercoverColor)
@@ -959,21 +970,21 @@ fun ResultScreen(game: Game, s: Screen.Result) {
             Text(title, fontSize = 30.sp, fontWeight = FontWeight.Black, color = color, textAlign = TextAlign.Center)
         }
         Spacer(Modifier.height(16.dp))
-        if (game.roundType == GameType.ALCALDE) {
-            WordBox("La palabra", game.civilWord, Gold, Modifier.fillMaxWidth())
+        if (done.roundType == GameType.ALCALDE) {
+            WordBox("La palabra", done.civilWord, Gold, Modifier.fillMaxWidth())
             if (s.winner == Winner.TIEMPO) {
                 Muted("Nadie la adivinó a tiempo: esta ronda nadie suma.", Modifier.fillMaxWidth().padding(top = 8.dp), align = TextAlign.Center)
             }
         } else {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                WordBox("Civiles", game.civilWord, CivilColor, Modifier.weight(1f))
-                WordBox("Undercover", game.undercoverWord, UndercoverColor, Modifier.weight(1f))
+                WordBox("Civiles", done.civilWord, CivilColor, Modifier.weight(1f))
+                WordBox("Undercover", done.undercoverWord, UndercoverColor, Modifier.weight(1f))
             }
         }
-        Muted("Categoría: ${game.category}", Modifier.fillMaxWidth().padding(top = 8.dp), align = TextAlign.Center)
+        Muted("Categoría: ${done.category}", Modifier.fillMaxWidth().padding(top = 8.dp), align = TextAlign.Center)
 
         SectionTitle("Esta ronda")
-        game.players.forEach { p ->
+        done.players.forEach { p ->
             val pts = s.gained[p.name] ?: 0
             Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(10.dp).background(roleColor(p.role), CircleShape))
